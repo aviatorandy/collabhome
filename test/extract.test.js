@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { extractListing, htmlToParts, fromText } from '../server/extract.js';
+import { extractListing, htmlToParts, fromText, printedPage } from '../server/extract.js';
 
 const streeteasyLike = `<!doctype html><html><head>
 <title>123 Bedford Avenue #4B in Williamsburg, Brooklyn | StreetEasy</title>
@@ -98,4 +98,57 @@ test('lease, application fee, income rule and guarantor policy are read from tex
   assert.equal(f.income_x, 40);
   assert.ok(f.amenities.includes('Guarantor accepted'));
   assert.equal(extractListing({ text: 'Month-to-month available. No guarantors.' }).fields.lease_months, 0);
+});
+
+test('reads a listing saved with Print > Save as PDF', () => {
+  const se = `Under NYC law, you can't be charged
+a broker fee if you didn't hire a broker. Learn more
+• $2,900 2
+12/13/26, 11:38 PM 280 Meeker Avenue #608S in Williamsburg, Brooklyn | StreetEasy
+https://streeteasy.com/building/the-vertex/608s?from_map=1&utm_source=web&lstt=GhZI… 1/9
+$2,900 for rent
+- ft² 2 rooms Studio 1 bath
+Available
+1/1/2027
+Inquire about the possibility of In-Unit Laundry!
+Parking available($300 monthly)
+First & Security - NO BROKER FEE.
+Guarantors accepted Pets allowed`;
+  const p = printedPage(se);
+  assert.equal(p.url, 'https://streeteasy.com/building/the-vertex/608s');
+  const { fields } = extractListing({ url: p.url, title: p.title, text: p.text });
+  assert.equal(fields.price, 2900);
+  assert.equal(fields.unit, '608S');
+  assert.equal(fields.neighborhood, 'Williamsburg, Brooklyn');
+  assert.equal(fields.no_fee, true);
+  assert.equal(fields.available, '1/1/2027');
+  assert.equal(fields.source, 'StreetEasy');
+  assert.ok(!fields.amenities.includes('In-unit laundry'));
+  assert.ok(fields.amenities.includes('Guarantor accepted'));
+
+  const ac = `Bedrooms
+1
+Bathrooms
+1
+Square Feet
+675 sq ft
+Welcome to Madison Street #3B, a beautifully designed one-bedroom
+$1,800 / month
+New York / Kings County /
+Brooklyn / Bushwick 
+12/13/26, 11:38 PM 1094 Madison St Unit 1094 Madison Street, Brooklyn, NY 11221 - Room for Rent in Brooklyn, NY | Apartments.com
+https://www.apartments.com/1094-madison-st-brooklyn-ny-unit-1094-madison-street/5jk0ycp/ 1/6
+Hattie Carthan Garden
+Utilities Included
+Gas, Water, Electricity Included`;
+  const q = printedPage(ac);
+  const g = extractListing({ url: q.url, title: q.title, text: q.text }).fields;
+  assert.equal(g.title, '1094 Madison St');
+  assert.equal(g.address, '1094 Madison St, Brooklyn, NY 11221');
+  assert.equal(g.unit, '3B');
+  assert.equal(g.neighborhood, 'Bushwick, Brooklyn');
+  assert.equal(g.price, 1800);
+  assert.equal(g.beds, 1);
+  assert.equal(g.baths, 1);
+  assert.deepEqual(g.amenities.sort(), ['Electric included', 'Gas included']);
 });

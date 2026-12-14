@@ -1,5 +1,5 @@
 import express from 'express';
-import { extractListing, htmlToParts, sourceFromUrl } from './extract.js';
+import { extractListing, htmlToParts, sourceFromUrl, printedPage } from './extract.js';
 import { fetchPage, FetchError } from './fetcher.js';
 import { MAX_PHOTOS } from './db.js';
 
@@ -101,8 +101,10 @@ export function createApp({ getStore, fetcher = fetchPage }) {
         note = 'Captured from your browser with the bookmarklet.';
       } else if (pasted) {
         const s = String(pasted);
-        parts = /<\/?[a-z][\s\S]*>/i.test(s.slice(0, 5000)) ? htmlToParts(s, url || null) : { url: url || null, text: s };
-        note = 'Parsed from pasted page content.';
+        const printed = /<\/?[a-z][\s\S]*>/i.test(s.slice(0, 5000)) ? null : printedPage(s);
+        parts = printed ? { url: url || printed.url, title: printed.title, text: printed.text }
+          : /<\/?[a-z][\s\S]*>/i.test(s.slice(0, 5000)) ? htmlToParts(s, url || null) : { url: url || null, text: s };
+        note = req.body.from === 'pdf' ? 'Read from the PDF you added.' : 'Parsed from pasted page content.';
       } else if (url) {
         const { html, finalUrl } = await fetcher(String(url).trim());
         parts = htmlToParts(html, finalUrl);

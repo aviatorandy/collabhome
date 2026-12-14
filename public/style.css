@@ -268,3 +268,4 @@ main { max-width: 980px; margin: 0 auto; padding: 8px 18px 60px; }
 .about-us h4 { margin: 0 0 4px; }
 .about-us .crit.household { border: 0; margin-bottom: 0; grid-template-columns: 210px 150px 1fr; }
 @media (max-width: 640px) { .about-us .crit.household { grid-template-columns: 1fr 1fr; } .about-us .crit.household .small { grid-column: 1 / -1; } }
+.pdf-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }

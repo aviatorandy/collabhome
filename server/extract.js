@@ -26,7 +26,7 @@ const AMENITIES = [
   ['Doorman', /\bdoorman\b|\bconcierge\b/i],
   ['Elevator', /\belevator\b/i],
   ['Gym', /\b(gym|fitness (center|room))\b/i],
-  ['Outdoor space', /\b(balcony|terrace|patio|private outdoor|backyard|garden)\b/i],
+  ['Outdoor space', /\b(balcony|terrace|patio|private outdoor|backyard|(?:private|shared|common) garden|garden (?:access|apartment|unit))\b/i],
   ['Roof deck', /\broof\s?(deck|top|terrace)\b/i],
   ['No pets', /\bno pets\b|\bpets? (are )?not (allowed|permitted)\b/i],
   ['No dogs', /\bno dogs\b|\bdogs? (are )?not (allowed|permitted)\b|\bcats only\b/i],
@@ -44,7 +44,7 @@ const AMENITIES = [
   ['Internet included', /\b(internet|wi-?fi|wifi) (is )?included\b|\bfree (wi-?fi|internet)\b/i],
   ['Guarantor accepted', /\bguarantors? (are )?(accepted|welcome|ok|allowed)\b|\baccepts? (insurent|the ?guarantors|leap|rhino)\b/i],
   ['No guarantors', /\bno guarantors?\b|\bguarantors? (are )?not (accepted|allowed)\b/i],
-  ['All utilities included', /\ball utilities (are )?included\b|\butilities included\b/i],
+  ['All utilities included', /\ball utilities (are )?included\b|\butilities (are )?included in (the )?rent\b/i],
 ];
 
 const HOME_TYPES = /^(Apartment|Residence|SingleFamilyResidence|House|Accommodation|Room|Suite|ApartmentComplex|RealEstateListing|Product|Offer|Place|LodgingBusiness|Hotel)$/;
@@ -145,21 +145,30 @@ export function fromText(text) {
   if (!text) return out;
   const t = text.replace(/ /g, ' ');
 
-  const monthly = t.match(/\$\s?(\d{1,3}(?:,\d{3})+|\d{3,6})(?:\.\d{2})?\s*(?:\/\s?mo(?:nth)?\b|per month|a month|monthly)/i);
+  const NUM = '\\$\\s?(\\d{1,3}(?:,\\d{3})+|\\d{3,6})(?:\\.\\d{2})?';
+  const notRent = /(parking|garage|storage|pet|fee|deposit|amenit|gym|bike|utilit)[^$\n]{0,30}$/i;
+  const firstRent = (re) => { for (const m of t.matchAll(re)) if (!notRent.test(t.slice(Math.max(0, m.index - 40), m.index))) return m; return null; };
+  const forRent = firstRent(new RegExp(`${NUM}\\s*(?:for rent\\b|\\/\\s?mo(?:nth)?\\b|per month|a month)`, 'gi'));
+  const monthly = forRent || firstRent(new RegExp(`${NUM}\\s*monthly`, 'gi'));
   const anyPrice = t.match(/\$\s?(\d{1,3}(?:,\d{3})+|\d{4,7})(?!\d)/);
   const price = monthly || anyPrice;
   if (price) out.price = Number(price[1].replace(/,/g, ''));
 
   if (/\bstudio\b/i.test(t) && !/\d+(?:\.\d)?\s*(?:beds?|bd|br|bedrooms?)\b/i.test(t.slice(0, 400))) out.beds = 0;
   const beds = t.match(/(\d+(?:\.\d)?)\s*(?:beds?|bd|br|bedrooms?)\b/i);
+  const bedsLabel = t.match(/\bbedrooms?\s*:?\s*\n?\s*(\d+(?:\.\d)?)\s*(?:\n|$)/i);
+  if (out.beds == null && bedsLabel) out.beds = Number(bedsLabel[1]);
   if (beds && out.beds == null) out.beds = Number(beds[1]);
   const baths = t.match(/(\d+(?:\.\d)?)\s*(?:baths?|ba|bathrooms?)\b/i);
+  const bathsLabel = t.match(/\bbathrooms?\s*:?\s*\n?\s*(\d+(?:\.\d)?)\s*(?:\n|$)/i);
   if (baths) out.baths = Number(baths[1]);
+  else if (bathsLabel) out.baths = Number(bathsLabel[1]);
   const sqft = t.match(/(\d{1,2},\d{3}|\d{3,5})\s*(?:ft²|ft2|sq\.?\s?ft\.?|square\s+feet|sqft|sf)(?![a-z0-9])/i);
   if (sqft) out.sqft = Number(sqft[1].replace(/,/g, ''));
 
-  if (/\bno[\s-]fee\b/i.test(t)) out.no_fee = true;
-  else if (/\bbroker(?:'s)?\s+fee\b(?!\s*:\s*(none|no|\$0))/i.test(t)) out.no_fee = false;
+  const feeText = t.replace(/[^.\n]*can'?t be charged\s+a broker fee[^.]*\.?/gi, ' ').replace(/[^.\n]*\bif you didn'?t hire a broker[^.]*\.?/gi, ' ');
+  if (/\bno[\s-](?:broker(?:'s)?[\s-])?fees?\b/i.test(feeText)) out.no_fee = true;
+  else if (/\bbroker(?:'s)?\s+fee\b(?!\s*:\s*(none|no|\$0))/i.test(feeText)) out.no_fee = false;
 
   const avail = t.match(/\bavailable\s*(?:on|from|:)?\s*(now|immediately|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:,?\s*\d{4})?|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)/i);
   if (avail) out.available = avail[1].replace(/^\w/, (c) => c.toUpperCase());
@@ -167,7 +176,15 @@ export function fromText(text) {
 }
 
 function amenitiesFrom(text) {
+  text = String(text).split('\n').filter((l) => !/\b(inquire|ask) about\b|\bpossibility of\b/i.test(l)).join('\n');
   const found = new Set(AMENITIES.filter(([, re]) => re.test(text)).map(([name]) => name));
+  for (const [, list] of text.matchAll(/^([A-Za-z ,&/]{3,80}),?\s+included\s*$/gim)) {
+    if (!/,|&|\band\b/.test(list)) continue;
+    if (/\bgas\b/i.test(list)) found.add('Gas included');
+    if (/\belectric/i.test(list)) found.add('Electric included');
+    if (/\bheat/i.test(list)) found.add('Heat & hot water included');
+    if (/\b(internet|wi-?fi)\b/i.test(list)) found.add('Internet included');
+  }
   // An explicit "no" beats a generic "pets allowed" elsewhere on the page.
   if (found.has('No pets')) ['Pets allowed', 'Dogs allowed', 'Cats allowed', 'No dogs'].forEach((a) => found.delete(a));
   if (found.has('No dogs')) found.delete('Dogs allowed');
@@ -180,6 +197,9 @@ function fromTitle(title, source) {
   if (!title) return out;
   let t = title.split(/\s+[|]\s+/)[0].trim();
   t = t.replace(/\s+-\s+(StreetEasy|Zillow|Trulia|Redfin|Apartments\.com|Realtor\.com)$/i, '');
+  t = t.replace(/\s+-\s+(?:[\w-]+\s+){0,3}for (?:rent|sale)\b.*$/i, '');
+  // "1094 Madison St Unit 1094 Madison Street" repeats the address as a fake unit.
+  t = t.replace(/^(\d+)\s+(\S+)(.*?)\s+unit\s+\1\s+\2\b[^,]*/i, '$1 $2$3');
   const se = t.match(/^(.*?)\s+in\s+([^,]+),\s*([A-Za-z .]+)$/);
   if (se) {
     out.title = se[1].trim();
@@ -187,6 +207,9 @@ function fromTitle(title, source) {
   } else {
     out.title = t;
   }
+  out.full = out.title;
+  // "1094 Madison St, Brooklyn, NY 11221": keep just the street as the title.
+  if (/^\d+\s+\S+.*,\s*[A-Za-z .]+,\s*[A-Z]{2}\b/.test(out.title)) out.title = out.title.split(',')[0].trim();
   const unit = (out.title || '').match(/(?:#|\bunit\s+|\bapt\.?\s+)([A-Za-z0-9-]+)\b/i);
   if (unit) out.unit = unit[1];
   if (source === 'StreetEasy' && /^(rental unit|condo|co-op|townhouse|multi-family)/i.test(out.title)) delete out.title;
@@ -236,6 +259,21 @@ function looksUnavailable(text) {
   return t.length < 40 && /^(not available|unavailable|none available)\b/i.test(t);
 }
 
+// A page saved with the browser's Print > Save as PDF has a header line
+// ("12/13/26, 11:38 PM <page title>") and a footer with the page link on every page.
+export function printedPage(text) {
+  const t = String(text || '');
+  const head = t.match(/^\s*\d{1,2}\/\d{1,2}\/\d{2,4},\s+\d{1,2}:\d{2}(?:\s*[AP]M)?[ \t]*(.*)$/im);
+  if (!head) return null;
+  let title = head[1].trim();
+  if (!title) title = (t.slice(head.index + head[0].length).match(/^\s*(.+)$/m) || [])[1]?.trim() || '';
+  let url = null;
+  const u = t.match(/https?:\/\/[^\s…]+/);
+  if (u) { try { const x = new URL(u[0]); x.search = ''; x.hash = ''; url = x.toString(); } catch {} }
+  const body = t.split('\n').filter((l) => !/^\s*\d{1,2}\/\d{1,2}\/\d{2,4},\s+\d{1,2}:\d{2}/.test(l) && !/^\s*https?:\/\//.test(l) && l.trim() !== title).join('\n');
+  return { title: title || null, url, text: body };
+}
+
 export function extractListing(parts) {
   const meta = Object.fromEntries(Object.entries(parts.meta || {}).map(([k, v]) => [k.toLowerCase(), v]));
   const url = parts.url || meta['og:url'] || null;
@@ -252,9 +290,11 @@ export function extractListing(parts) {
   const set = (k, ...vals) => { for (const v of vals) if (v != null && v !== '' && !(typeof v === 'number' && Number.isNaN(v))) { f[k] = v; return; } };
 
   set('title', cleanTitle(ld.title && !/^(apartment|rental|home)$/i.test(ld.title) ? ld.title : null), cleanTitle(titleBits.title));
-  set('address', ld.address, addressFromText(pageTitle), addressFromText(metaDesc), addressFromText(body), url ? addressFromUrl(url) : null);
+  set('address', ld.address, addressFromText(titleBits.full), addressFromText(pageTitle), addressFromText(metaDesc), addressFromText(body), url ? addressFromUrl(url) : null);
   set('unit', titleBits.unit);
-  set('neighborhood', titleBits.neighborhood);
+  // Apartments.com breadcrumb: "New York / Kings County / Brooklyn / Bushwick"
+  const crumb = body.match(/\bNew York\s*\/\s*[\w .]+County\s*\/\s*([A-Z][A-Za-z .]*[A-Za-z])\s*\/\s*([A-Z][A-Za-z .'-]*[A-Za-z])/);
+  set('neighborhood', titleBits.neighborhood && !/,\s*[A-Z]{2}$/.test(titleBits.neighborhood) ? titleBits.neighborhood : null, crumb ? `${crumb[2]}, ${crumb[1]}` : null, titleBits.neighborhood);
   set('price', ld.price, textBits.price);
   set('beds', ld.beds, textBits.beds);
   set('baths', ld.baths, textBits.baths);
@@ -289,6 +329,12 @@ export function extractListing(parts) {
 
   if (looksUnavailable(f.description) || looksUnavailable(pageTitle) || looksUnavailable(body.slice(0, 5000))) f.stage = 'unavailable';
 
+  // Unit mentioned in the text, e.g. "Madison Street #3B".
+  if (!f.unit && f.address) {
+    const name = (f.address.match(/^\d+[A-Za-z]?\s+(?:[NSEW]\.?\s+)?([A-Za-z0-9]+)/) || [])[1];
+    const m = name && body.match(new RegExp(`\\b${name}\\s+(?:[A-Za-z]+\\.?\\s+)?(?:#|apt\\.?\\s*|unit\\s+)([0-9][A-Za-z0-9-]{0,4}|[A-Za-z][0-9][A-Za-z0-9-]{0,3})\\b`, 'i'));
+    if (m) { f.unit = m[1].toUpperCase(); }
+  }
   if (!f.title && f.address) f.title = f.address.split(',')[0];
   return { fields: f, autofilled: Object.keys(f).filter((k) => !['url', 'source', 'stage'].includes(k)) };
 }

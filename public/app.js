@@ -710,11 +710,15 @@ function pickFiles(onFiles) {
   input.click();
 }
 
-// Lets an element accept dropped image files.
-function dropTarget(el, onFiles) {
+const isPdf = (f) => f && (f.type === 'application/pdf' || /\.pdf$/i.test(f.name || ''));
+
+// Lets an element accept dropped image files (and, with onPdf, a listing PDF).
+function dropTarget(el, onFiles, onPdf) {
   el.addEventListener('dragover', (e) => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); el.classList.add('dropping'); } });
   el.addEventListener('dragleave', (e) => { if (!el.contains(e.relatedTarget)) el.classList.remove('dropping'); });
   el.addEventListener('drop', (e) => {
+    const pdf = onPdf && [...e.dataTransfer.files].find(isPdf);
+    if (pdf) { e.preventDefault(); el.classList.remove('dropping'); return onPdf(pdf); }
     const files = imageFiles(e.dataTransfer.files);
     el.classList.remove('dropping');
     if (files.length) { e.preventDefault(); onFiles(files); }
@@ -882,6 +886,27 @@ function showAdd(prefill = '') {
     await refresh();
     review ? openReview(listing.id) : openDetail(listing.id);
   };
+  const importPdf = async (file) => {
+    await ensureName();
+    if (file.size > 30e6) return toast('That PDF is too big (30 MB max)');
+    go.disabled = true;
+    status.replaceChildren(h('p', { class: 'muted small' }, `Reading ${file.name || 'the PDF'}…`));
+    let text;
+    try {
+      const { pdfToText } = await import('./pdftext.js');
+      text = await pdfToText(new Uint8Array(await file.arrayBuffer()));
+    } catch {
+      go.disabled = false;
+      return status.replaceChildren(h('div', { class: 'note', style: 'margin-top:12px' }, 'We couldn’t open that PDF. Try saving the listing again with Print → Save as PDF.'));
+    }
+    if (text.replace(/\s/g, '').length < 40) {
+      go.disabled = false;
+      return status.replaceChildren(h('div', { class: 'note', style: 'margin-top:12px' }, 'That PDF has no readable text (it may be a scanned image). Use Print → Save as PDF from the listing page instead.'));
+    }
+    const typed = read();
+    return importWith({ pasted: text, from: 'pdf', url: typed.url || undefined });
+  };
+  const pdfInput = h('input', { type: 'file', accept: 'application/pdf,.pdf', style: 'display:none', onchange: () => { const f = pdfInput.files[0]; pdfInput.value = ''; if (f) importPdf(f); } });
   const importWith = async (body) => {
     go.disabled = true;
     status.replaceChildren(h('p', { class: 'muted small' }, 'Reading the listing…'));
@@ -910,10 +935,13 @@ function showAdd(prefill = '') {
     addQueued(files);
   });
   const wrap = h('div', { class: 'smart-add' }, box, thumbs);
-  dropTarget(wrap, addQueued);
+  dropTarget(wrap, addQueued, importPdf);
   showModal([
     h('h2', {}, 'Add a place'),
     wrap,
+    h('div', { class: 'pdf-row' },
+      h('button', { type: 'button', class: 'small', onclick: () => pdfInput.click() }, '📄 Import a PDF'),
+      h('span', { class: 'muted small' }, 'On the listing, use Print → Save as PDF, then pick or drop the file here.'), pdfInput),
     status,
     h('div', { class: 'row', style: 'margin-top:12px' },
       h('a', { href: '#', class: 'small', onclick: (e) => { e.preventDefault(); showBookmarklet(); } }, '🔖 Get the 1-click import button'),
