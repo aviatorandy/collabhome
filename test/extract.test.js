@@ -166,6 +166,7 @@ test('nearest subway from the listing transit section', () => {
   assert.deepEqual(transitFrom(apts), { transit: 'L · Morgan Avenue', transit_min: 4 });
   assert.deepEqual(transitFrom('Nearby transit\nJ M\nFlushing Av\n0.61 miles\nL\nMorgan Av\n0.22 miles'), { transit: 'L · Morgan Av', transit_min: 4 });
   assert.deepEqual(transitFrom('Transit\nDelancey St-Essex St M J Z F 0.15 miles'), { transit: 'M J Z F · Delancey St-Essex St', transit_min: 3 });
+  assert.deepEqual(transitFrom('Transit\nG L at Lorimer St 0.18 miles\nL at Graham Av 0.27 miles'), { transit: 'G L · Lorimer St', transit_min: 4 });
   assert.deepEqual(transitFrom('Steps from the park, 5 min walk to cafes.'), {});
   const { fields } = extractListing({ url: 'https://www.apartments.com/x/', title: '206 Scholes St', text: '$3,450/mo 1 bed\n' + apts });
   assert.equal(fields.transit, 'L · Morgan Avenue');
@@ -199,4 +200,34 @@ Roosevelt Island Operating Corporation`;
   assert.equal(fields.beds, 0);
   assert.equal(fields.sqft, 525);
   assert.equal(fields.transit, undefined);
+});
+
+test('Zillow PDF: ignore the sidebar of other buildings', () => {
+  const text = `Brooklyn NY Rental Listings
+$3,576+ Total monthly price
+Eagle and West | 1 Eagle St, Brooklyn, NY
+$3,576 Studio $4,596 1bd $8,071 2bd
+Swimming pool • Rare in New York 19%
+$5,155+ Total monthly price
+Apartment for rent
+$2,300/mo Fees may apply
+109 Grove St, # 2, Brooklyn, NY 11221
+1
+beds
+1
+baths
+--
+sqft
+Apartment Available now Cats, dogs OK
+Air conditioner, central
+12/14/26, 3:04 PM 109 Grove St #2, Brooklyn, NY 11221 | Zillow
+https://www.zillow.com/homedetails/109-Grove-St-2-Brooklyn-NY-11221/466828061_zpid/ 1/1`;
+  const { fields } = extractListing({ url: 'https://www.zillow.com/homedetails/109-Grove-St-2-Brooklyn-NY-11221/466828061_zpid/', title: '109 Grove St #2, Brooklyn, NY 11221 | Zillow', text });
+  assert.equal(fields.address, '109 Grove St, Brooklyn, NY 11221');
+  assert.equal(fields.unit, '2');
+  assert.equal(fields.price, 2300);
+  assert.equal(fields.beds, 1);
+  assert.equal(fields.baths, 1);
+  assert.equal(fields.sqft, undefined);
+  assert.deepEqual(fields.amenities.sort(), ['Cats allowed', 'Central A/C', 'Dogs allowed']);
 });

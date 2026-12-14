@@ -31,9 +31,9 @@ const AMENITIES = [
   ['No pets', /\bno pets\b|\bpets? (are )?not (allowed|permitted)\b/i],
   ['No dogs', /\bno dogs\b|\bdogs? (are )?not (allowed|permitted)\b|\bcats only\b/i],
   ['Dogs allowed', /\bdogs? (allowed|ok|welcome|friendly)\b|\bdog[\s-]friendly\b|\b(cats and dogs|dogs and cats)\b/i],
-  ['Cats allowed', /\bcats? (allowed|ok|welcome|friendly)\b|\bcat[\s-]friendly\b|\bcats only\b|\b(cats and dogs|dogs and cats)\b/i],
+  ['Cats allowed', /\bcats? (allowed|ok|welcome|friendly)\b|\bcat[\s-]friendly\b|\bcats only\b|\b(cats and dogs|dogs and cats)\b|\bcats,?\s*(?:and\s+)?dogs (?:ok|allowed)\b/i],
   ['Pets allowed', /\bpets? (allowed|ok|friendly|welcome)\b|\bpet[\s-]friendly\b/i],
-  ['Central A/C', /\bcentral (air|a\/?c)\b/i],
+  ['Central A/C', /\bcentral (air|a\/?c)\b|\bair condition(?:er|ing),?\s*central\b/i],
   ['Parking', /\b(parking|garage)\b/i],
   ['Storage', /\bstorage\b/i],
   ['Pool', /\bpool\b/i],
@@ -296,6 +296,7 @@ export function transitFrom(text) {
   if (stop >= 0) win = win.slice(0, stop + 20);
   const lines = win.split(/\n+/).map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
   let best = null;
+  const busOps = new Set();
   lines.forEach((line, i) => {
     if (/\bdrive\b/i.test(line)) return;
     const mi = line.match(/(\d*\.?\d+)\s*(?:mi|miles?)\b/i);
@@ -311,7 +312,10 @@ export function transitFrom(text) {
     for (let j = i - 1; j >= Math.max(0, i - 8) && !above; j--) {
       if (!/^\d+\/\d+$|^https?:|^\d{1,2}\/\d{1,2}\/\d{2,4}\b|\s\|\s/.test(lines[j])) above = lines[j];
     }
-    if (/\bbus\b/i.test(name) || /\bbus\b/i.test(above)) return;
+    // The operator line under a bus stop marks every later stop it runs too.
+    const operator = /\b(?:corporation|authority|transit|mta)\b/i.test(lines[i + 1] || '') ? lines[i + 1] : null;
+    if (/\bbus\b/i.test(name) || /\bbus\b/i.test(above)) { if (operator) busOps.add(operator); return; }
+    if (operator && busOps.has(operator)) return;
     let lineNames = (name.match(/\(([A-Z0-9, /]+)\)/) || [])[1] || '';
     name = name.replace(/\([^)]*\)/g, '').trim();
     for (let j = i - 1; j >= Math.max(0, i - 3); j--) {
@@ -326,7 +330,8 @@ export function transitFrom(text) {
     const end = [];
     while (tail.length > 1 && LINE_TOKEN.test(tail[tail.length - 1])) end.unshift(tail.pop());
     lineNames ||= [...front, ...end].join(' ');
-    name = tail.join(' ').replace(/\s*-?\s*(?:station|stop)$/i, '').trim();
+    // StreetEasy: "G L at Lorimer St 0.18 miles"
+    name = tail.join(' ').replace(/^at\s+/i, '').replace(/\s*-?\s*(?:station|stop)$/i, '').trim();
     if (!name || name.length > 60 || !/[a-z]/i.test(name) || /^(?:walk|distance|transit|subway)/i.test(name)) return;
     const linesTxt = lineNames.replace(/[\s,/]+/g, ' ').trim();
     if (!best || min < best.transit_min) best = { transit: linesTxt ? `${linesTxt} · ${name}` : name, transit_min: min };
@@ -342,7 +347,12 @@ export function extractListing(parts) {
   const pageTitle = parts.title || meta['og:title'] || meta['twitter:title'] || '';
   const titleBits = fromTitle(pageTitle, source);
   const metaDesc = meta['og:description'] || meta.description || meta['twitter:description'] || '';
-  const body = String(parts.text || '').slice(0, 60000);
+  let body = String(parts.text || '').slice(0, 60000);
+  // Zillow pages (and their PDFs) carry a sidebar of other buildings' cards:
+  // "$3,576+ Total monthly price", "Eagle and West | 1 Eagle St", "Swimming pool • Rare in New York".
+  if (source === 'Zillow') {
+    body = body.split('\n').filter((x) => !/total monthly price|rare in new york|\$[\d, ]+\+|\$[\d,]+\s+(?:studio|\d+\s*bd)\b|^[^|\n]{2,60}\|\s*\d+\s+\w/i.test(x)).join('\n');
+  }
 
   // Priority: structured data > title > meta description > page body.
   const textBits = { ...fromText(body), ...fromText(metaDesc), ...fromText(pageTitle) };
