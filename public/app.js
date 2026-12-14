@@ -403,7 +403,7 @@ function factsLine(l) {
 const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const street = (s) => norm(String(s || '').split(',')[0]);
 const sameStreet = (a, b) => !!a && !!b && (norm(a).includes(street(b)) || norm(b).includes(street(a)));
-const unitText = (l) => { const u = String(l.unit || '').replace(/^#\s*/, '').trim(); return u && !norm(l.title).includes(norm(u)) ? ` #${u}` : ''; };
+const unitText = (l) => { const u = String(l.unit || '').replace(/^#\s*/, '').trim(); return u && !norm(l.title || l.address).includes(norm(u)) ? ` #${u}` : ''; };
 
 function card(l, { rank, info, draggable, isNew, pending: isPending }) {
   const avgRating = l.reviews.length ? l.reviews.reduce((s, r) => s + r.rating, 0) / l.reviews.length : null;
@@ -418,7 +418,7 @@ function card(l, { rank, info, draggable, isNew, pending: isPending }) {
     thumbCycler(l),
     h('div', {},
       h('h3', {}, l.title || l.address || 'Untitled place', unitText(l)),
-      h('div', { class: 'sub' }, [l.neighborhood, l.address && !sameStreet(l.title, l.address) ? l.address : null].filter(Boolean).join(' · ')),
+      h('div', { class: 'sub' }, [l.neighborhood, l.title && l.address && !sameStreet(l.title, l.address) ? l.address : null].filter(Boolean).join(' · ')),
       factsLine(l),
       h('div', { class: 'meta' },
         info && ['passed', 'unavailable'].includes(l.stage) ? null : stageChip(l),
@@ -1054,7 +1054,7 @@ function openDetail(id, { edit = false } = {}) {
       ...l.custom.map((c) => [c.key || 'Note', c.value]),
     ].filter(([, v]) => v);
     const layout = [bedsLabel(l.beds), l.baths != null ? `${fmtNum(l.baths)} ba` : null, l.sqft ? `${fmtNum(l.sqft)} ft²` : null].filter(Boolean).join(' • ');
-    const where = [l.neighborhood, l.address && !sameStreet(l.title, l.address) ? l.address : null, unitText(l) ? `Unit ${unitText(l).slice(2)}` : null].filter(Boolean).join(' • ');
+    const where = [l.neighborhood, l.title && l.address && !sameStreet(l.title, l.address) ? l.address : null, unitText(l) ? `Unit ${unitText(l).slice(2)}` : null].filter(Boolean).join(' • ');
     return h('div', {},
       h('div', { class: 'row title-row' },
         h('div', { class: 'spacer' },
@@ -1063,7 +1063,8 @@ function openDetail(id, { edit = false } = {}) {
             l.price ? h('span', { class: 'badge' }, fmtMoney(l.price)) : null,
             layout ? h('span', { class: 'lead muted' }, layout) : null),
           h('div', { class: 'byline' }, h('span', { class: 'dot' }), (l.stage && l.stage !== 'interested' ? stageLabel(l.stage).toUpperCase() : 'ADDED'),
-            h('span', { class: 'muted' }, l.added_by ? ` · by ${l.added_by}` : '', l.source ? ` · ${l.source}` : ''))),
+            h('span', { class: 'muted' }, l.added_by ? ` · by ${l.added_by}` : '', l.source ? ` · ${l.source}` : '')),
+          safeUrl(l.url) ? h('a', { class: 'listing-link', href: l.url, target: '_blank', rel: 'noopener noreferrer' }, `View listing on ${l.source || 'the site'} ↗`) : null),
         voteButtons(l)),
       l.status === 'approved' && l.stage !== 'unavailable' && looksUnavailable(l.description)
         ? h('div', { class: 'note warn-note' }, 'The listing says it’s not available. ',
@@ -1082,7 +1083,6 @@ function openDetail(id, { edit = false } = {}) {
       reviewSection(l),
       commentSection(l),
       h('div', { class: 'action-bar' },
-        safeUrl(l.url) ? h('a', { href: l.url, target: '_blank', rel: 'noopener noreferrer' }, h('button', { class: 'pill' }, `↗ ${l.source || 'listing'}`)) : null,
         l.status === 'approved' ? (l.stage === 'unavailable'
           ? h('button', { class: 'pill', onclick: () => api('PATCH', `/api/listings/${l.id}`, { stage: 'interested' }).then(() => toast('Back in the ranking')) }, '↺ available again')
           : h('button', { class: 'pill', title: 'Move to Ruled out: no units available', onclick: () => api('PATCH', `/api/listings/${l.id}`, { stage: 'unavailable' }).then(() => toast('Moved to Ruled out: no units available')) }, '🚫 none available')) : null,
