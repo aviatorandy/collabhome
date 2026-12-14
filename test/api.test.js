@@ -1,0 +1,68 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createApp } from '../server/index.js';
+import { openDb } from '../server/db.js';
+import { FetchError } from '../server/fetcher.js';
+
+async function start(fetcher) {
+  const app = createApp({ store: openDb(':memory:'), fetcher });
+  const server = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = async (method, path, body, user = 'Sam') => {
+    const res = await fetch(base + path, { method, headers: { 'content-type': 'application/json', 'x-user': user }, body: body ? JSON.stringify({ user, ...body }) : undefined });
+    return { status: res.status, body: res.status === 204 ? null : await res.json().catch(() => null) };
+  };
+  return { server, call };
+}
+
+test('import -> approve -> vote, note, review, rank', async (t) => {
+  const { server, call } = await start(async () => ({ html: '<title>9 Elm St #2 in Astoria, Queens | StreetEasy</title><meta name="description" content="$2,700 1 bed 1 bath">', finalUrl: 'https://streeteasy.com/x' }));
+  t.after(() => server.close());
+  const board = (await call('POST', '/api/boards', { name: 'Test' })).body;
+
+  const imp = await call('POST', `/api/boards/${board.id}/import`, { url: 'https://streeteasy.com/x' });
+  assert.equal(imp.status, 201);
+  assert.equal(imp.body.status, 'pending');
+  assert.equal(imp.body.price, 2700);
+  const id = imp.body.id;
+
+  await call('PATCH', `/api/listings/${id}`, { price: 2650, status: 'approved' });
+  const manual = (await call('POST', `/api/boards/${board.id}/listings`, { address: '1 Main St, Brooklyn', title: '1 Main St' })).body;
+
+  assert.equal((await call('PUT', `/api/listings/${id}/vote`, { value: 1 })).status, 204);
+  await call('PUT', `/api/listings/${id}/vote`, { value: -1 }, 'Alex');
+  await call('POST', `/api/listings/${id}/comments`, { body: 'Ask about laundry' });
+  await call('PUT', `/api/listings/${id}/review`, { rating: 4, body: 'Bright' });
+  await call('PUT', `/api/boards/${board.id}/rankings`, { order: [manual.id, id] });
+
+  const s = (await call('GET', `/api/boards/${board.id}`)).body;
+  const l = s.listings.find((x) => x.id === id);
+  assert.equal(l.status, 'approved');
+  assert.equal(l.approved_by, 'Sam');
+  assert.equal(l.price, 2650);
+  assert.equal(l.votes.length, 2);
+  assert.equal(l.comments[0].body, 'Ask about laundry');
+  assert.equal(l.reviews[0].rating, 4);
+  assert.deepEqual(s.rankings.Sam, [manual.id, id]);
+  assert.deepEqual(s.members, ['Alex', 'Sam']);
+
+  // only the author can delete a note
+  const cid = l.comments[0].id;
+  assert.equal((await call('DELETE', `/api/comments/${cid}`, null, 'Alex')).status, 403);
+  assert.equal((await call('DELETE', `/api/comments/${cid}`, null, 'Sam')).status, 204);
+});
+
+test('blocked site returns 422 with blocked flag', async (t) => {
+  const { server, call } = await start(async () => { throw new FetchError('streeteasy.com blocked our server', { blocked: true }); });
+  t.after(() => server.close());
+  const board = (await call('POST', '/api/boards', {})).body;
+  const r = await call('POST', `/api/boards/${board.id}/import`, { url: 'https://streeteasy.com/x' });
+  assert.equal(r.status, 422);
+  assert.equal(r.body.blocked, true);
+});
+
+test('server-side fetch refuses private addresses', async () => {
+  const { fetchPage } = await import('../server/fetcher.js');
+  await assert.rejects(fetchPage('http://127.0.0.1:22/'), /Private network/);
+  await assert.rejects(fetchPage('file:///etc/passwd'), /http/);
+});

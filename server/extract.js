@@ -1,0 +1,229 @@
+// Turns a listing page (fetched HTML, bookmarklet capture, or pasted text) into
+// draft listing fields. Every field it fills is reported in `autofilled` so a
+// human can review it before the listing goes on the board.
+
+const SOURCES = [
+  [/streeteasy\.com$/, 'StreetEasy'],
+  [/apartments\.com$/, 'Apartments.com'],
+  [/zillow\.com$/, 'Zillow'],
+  [/trulia\.com$/, 'Trulia'],
+  [/redfin\.com$/, 'Redfin'],
+  [/realtor\.com$/, 'Realtor.com'],
+  [/craigslist\.org$/, 'Craigslist'],
+  [/hotpads\.com$/, 'HotPads'],
+  [/renthop\.com$/, 'RentHop'],
+  [/compass\.com$/, 'Compass'],
+  [/corcoran\.com$/, 'Corcoran'],
+  [/elliman\.com$/, 'Douglas Elliman'],
+  [/airbnb\.[a-z.]+$/, 'Airbnb'],
+  [/facebook\.com$/, 'Facebook'],
+];
+
+const AMENITIES = [
+  ['In-unit laundry', /\b(washer\s*\/\s*dryer|w\/d)\s*(in[\s-]unit)?\b|in[\s-]unit (laundry|washer)/i],
+  ['Laundry in building', /laundry (in|on-site|room|in building)|on-site laundry|shared laundry/i],
+  ['Dishwasher', /\bdishwasher\b/i],
+  ['Doorman', /\bdoorman\b|\bconcierge\b/i],
+  ['Elevator', /\belevator\b/i],
+  ['Gym', /\b(gym|fitness (center|room))\b/i],
+  ['Outdoor space', /\b(balcony|terrace|patio|private outdoor|backyard|garden)\b/i],
+  ['Roof deck', /\broof\s?(deck|top|terrace)\b/i],
+  ['Pets allowed', /\bpets? (allowed|friendly|ok)\b|\bcats? and dogs?\b|\bdog[\s-]friendly\b/i],
+  ['Central A/C', /\bcentral (air|a\/?c)\b/i],
+  ['Parking', /\b(parking|garage)\b/i],
+  ['Storage', /\bstorage\b/i],
+  ['Pool', /\bpool\b/i],
+  ['Furnished', /\bfurnished\b(?!\s*:\s*no)/i],
+];
+
+const HOME_TYPES = /^(Apartment|Residence|SingleFamilyResidence|House|Accommodation|Room|Suite|ApartmentComplex|RealEstateListing|Product|Offer|Place|LodgingBusiness|Hotel)$/;
+
+export function sourceFromUrl(url) {
+  try {
+    const host = new URL(url).hostname.replace(/^www\./, '');
+    for (const [re, name] of SOURCES) if (re.test(host)) return name;
+    return host;
+  } catch {
+    return null;
+  }
+}
+
+function decodeEntities(s) {
+  return s
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');
+}
+
+// Break raw HTML into the same parts the bookmarklet captures in the browser.
+export function htmlToParts(html, url = null) {
+  const meta = {};
+  for (const m of html.matchAll(/<meta\b[^>]*>/gi)) {
+    const tag = m[0];
+    const key = (tag.match(/\b(?:property|name|itemprop)\s*=\s*["']([^"']+)["']/i) || [])[1];
+    const content = (tag.match(/\bcontent\s*=\s*"([^"]*)"/i) || tag.match(/\bcontent\s*=\s*'([^']*)'/i) || [])[1];
+    if (key && content != null && !(key.toLowerCase() in meta)) meta[key.toLowerCase()] = decodeEntities(content);
+  }
+  const jsonld = [...html.matchAll(/<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]);
+  const title = decodeEntities(((html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '').trim());
+  const text = decodeEntities(
+    html
+      .replace(/<(script|style|noscript|svg|template)\b[\s\S]*?<\/\1>/gi, ' ')
+      .replace(/<\/(p|div|li|h\d|tr|section|br)\s*>|<br\s*\/?>/gi, '\n')
+      .replace(/<[^>]+>/g, ' '),
+  ).replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
+  return { url, title, meta, jsonld, text };
+}
+
+function flattenLd(node, out = []) {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) { node.forEach((n) => flattenLd(n, out)); return out; }
+  out.push(node);
+  if (node['@graph']) flattenLd(node['@graph'], out);
+  for (const k of ['mainEntity', 'itemOffered', 'about', 'containsPlace', 'object']) if (node[k]) flattenLd(node[k], out);
+  return out;
+}
+
+const types = (n) => [].concat(n['@type'] || []).map(String);
+const first = (v) => (Array.isArray(v) ? v[0] : v);
+const num = (v) => {
+  v = first(v);
+  if (v && typeof v === 'object') v = v.value ?? v.maxValue ?? v.minValue;
+  const n = Number(String(v ?? '').replace(/[^\d.]/g, ''));
+  return v != null && v !== '' && Number.isFinite(n) ? n : null;
+};
+
+function fromJsonLd(blocks) {
+  const out = {};
+  const nodes = [];
+  for (const raw of blocks || []) {
+    try { flattenLd(JSON.parse(raw), nodes); } catch { /* malformed JSON-LD is common; skip */ }
+  }
+  const homes = nodes.filter((n) => types(n).some((t) => HOME_TYPES.test(t)));
+  for (const n of homes) {
+    const addr = first(n.address);
+    if (addr && typeof addr === 'object' && !out.address) {
+      const street = addr.streetAddress;
+      const rest = [addr.addressLocality, [addr.addressRegion, addr.postalCode].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+      out.address = [street, rest].filter(Boolean).join(', ') || null;
+    } else if (typeof addr === 'string' && !out.address) {
+      out.address = addr;
+    }
+    out.beds ??= num(n.numberOfBedrooms) ?? num(n.numberOfRooms);
+    out.baths ??= num(n.numberOfBathroomsTotal) ?? num(n.numberOfFullBathrooms);
+    out.sqft ??= num(n.floorSize);
+    const offer = first(n.offers);
+    if (offer && typeof offer === 'object') out.price ??= num(offer.price) ?? num(offer.lowPrice) ?? num(offer.priceSpecification?.price);
+    out.price ??= num(n.price);
+    const img = first(n.image);
+    out.image ??= typeof img === 'string' ? img : img?.url || img?.contentUrl || null;
+    if (!out.title && typeof n.name === 'string') out.title = n.name;
+    if (!out.description && typeof n.description === 'string') out.description = n.description;
+    const feats = [].concat(n.amenityFeature || []).map((a) => (typeof a === 'string' ? a : a?.name)).filter(Boolean);
+    if (feats.length) out.amenityText = feats.join('\n');
+  }
+  for (const k of Object.keys(out)) if (out[k] == null || out[k] === '') delete out[k];
+  return out;
+}
+
+// Regex heuristics over free text. Only the first plausible match is used,
+// so callers pass the most specific text (title, meta description) first.
+export function fromText(text) {
+  const out = {};
+  if (!text) return out;
+  const t = text.replace(/ /g, ' ');
+
+  const monthly = t.match(/\$\s?(\d{1,3}(?:,\d{3})+|\d{3,6})(?:\.\d{2})?\s*(?:\/\s?mo(?:nth)?\b|per month|a month|monthly)/i);
+  const anyPrice = t.match(/\$\s?(\d{1,3}(?:,\d{3})+|\d{4,7})(?!\d)/);
+  const price = monthly || anyPrice;
+  if (price) out.price = Number(price[1].replace(/,/g, ''));
+
+  if (/\bstudio\b/i.test(t) && !/\d+(?:\.\d)?\s*(?:beds?|bd|br|bedrooms?)\b/i.test(t.slice(0, 400))) out.beds = 0;
+  const beds = t.match(/(\d+(?:\.\d)?)\s*(?:beds?|bd|br|bedrooms?)\b/i);
+  if (beds && out.beds == null) out.beds = Number(beds[1]);
+  const baths = t.match(/(\d+(?:\.\d)?)\s*(?:baths?|ba|bathrooms?)\b/i);
+  if (baths) out.baths = Number(baths[1]);
+  const sqft = t.match(/(\d{1,2},\d{3}|\d{3,5})\s*(?:ft²|ft2|sq\.?\s?ft\.?|square\s+feet|sqft|sf)(?![a-z0-9])/i);
+  if (sqft) out.sqft = Number(sqft[1].replace(/,/g, ''));
+
+  if (/\bno[\s-]fee\b/i.test(t)) out.no_fee = true;
+  else if (/\bbroker(?:'s)?\s+fee\b(?!\s*:\s*(none|no|\$0))/i.test(t)) out.no_fee = false;
+
+  const avail = t.match(/\bavailable\s*(?:on|from|:)?\s*(now|immediately|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:,?\s*\d{4})?|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)/i);
+  if (avail) out.available = avail[1].replace(/^\w/, (c) => c.toUpperCase());
+  return out;
+}
+
+function amenitiesFrom(text) {
+  return AMENITIES.filter(([, re]) => re.test(text)).map(([name]) => name);
+}
+
+// Site title conventions, e.g. "123 Main St #4B in East Village, Manhattan | StreetEasy"
+function fromTitle(title, source) {
+  const out = {};
+  if (!title) return out;
+  let t = title.split(/\s+[|]\s+/)[0].trim();
+  t = t.replace(/\s+-\s+(StreetEasy|Zillow|Trulia|Redfin|Apartments\.com|Realtor\.com)$/i, '');
+  const se = t.match(/^(.*?)\s+in\s+([^,]+),\s*([A-Za-z .]+)$/);
+  if (se) {
+    out.title = se[1].trim();
+    out.neighborhood = `${se[2].trim()}, ${se[3].trim()}`;
+  } else {
+    out.title = t;
+  }
+  const unit = (out.title || '').match(/(?:#|\bunit\s+|\bapt\.?\s+)([A-Za-z0-9-]+)\b/i);
+  if (unit) out.unit = unit[1];
+  if (source === 'StreetEasy' && /^(rental unit|condo|co-op|townhouse|multi-family)/i.test(out.title)) delete out.title;
+  return out;
+}
+
+const cleanTitle = (s) => (s || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+
+/**
+ * parts: { url?, title?, meta?, jsonld?: string[], text?, images?: string[] }
+ * returns { fields, autofilled }
+ */
+export function extractListing(parts) {
+  const meta = Object.fromEntries(Object.entries(parts.meta || {}).map(([k, v]) => [k.toLowerCase(), v]));
+  const url = parts.url || meta['og:url'] || null;
+  const source = url ? sourceFromUrl(url) : null;
+  const ld = fromJsonLd(parts.jsonld);
+  const pageTitle = parts.title || meta['og:title'] || meta['twitter:title'] || '';
+  const titleBits = fromTitle(pageTitle, source);
+  const metaDesc = meta['og:description'] || meta.description || meta['twitter:description'] || '';
+  const body = String(parts.text || '').slice(0, 60000);
+
+  // Priority: structured data > title > meta description > page body.
+  const textBits = { ...fromText(body), ...fromText(metaDesc), ...fromText(pageTitle) };
+  const f = {};
+  const set = (k, ...vals) => { for (const v of vals) if (v != null && v !== '' && !(typeof v === 'number' && Number.isNaN(v))) { f[k] = v; return; } };
+
+  set('title', cleanTitle(ld.title && !/^(apartment|rental|home)$/i.test(ld.title) ? ld.title : null), cleanTitle(titleBits.title));
+  set('address', ld.address);
+  set('unit', titleBits.unit);
+  set('neighborhood', titleBits.neighborhood);
+  set('price', ld.price, textBits.price);
+  set('beds', ld.beds, textBits.beds);
+  set('baths', ld.baths, textBits.baths);
+  set('sqft', ld.sqft, textBits.sqft);
+  set('no_fee', textBits.no_fee);
+  set('available', textBits.available);
+  set('image', meta['og:image'], meta['og:image:url'], meta['twitter:image'], ld.image, (parts.images || [])[0]);
+  set('description', (ld.description || metaDesc || '').trim().slice(0, 1500) || null);
+  if (url) set('url', url);
+  if (source) set('source', source);
+
+  // Sanity bounds: drop obvious mis-parses instead of showing them as facts.
+  if (f.price != null && (f.price < 200 || f.price > 50_000_000)) delete f.price;
+  if (f.beds != null && f.beds > 20) delete f.beds;
+  if (f.baths != null && f.baths > 20) delete f.baths;
+  if (f.sqft != null && (f.sqft < 80 || f.sqft > 50000)) delete f.sqft;
+  if (f.image && !/^https?:\/\//i.test(f.image)) delete f.image;
+
+  const amen = amenitiesFrom([ld.amenityText, metaDesc, body.slice(0, 20000)].filter(Boolean).join('\n'));
+  if (amen.length) f.amenities = amen;
+
+  if (!f.title && f.address) f.title = f.address.split(',')[0];
+  return { fields: f, autofilled: Object.keys(f).filter((k) => !['url', 'source'].includes(k)) };
+}
