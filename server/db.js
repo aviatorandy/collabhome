@@ -79,6 +79,9 @@ const SCHEMA = `
   ALTER TABLE listings ADD COLUMN IF NOT EXISTS stage TEXT NOT NULL DEFAULT 'interested';
   ALTER TABLE listings ADD COLUMN IF NOT EXISTS tour_at TIMESTAMPTZ;
   ALTER TABLE listings ADD COLUMN IF NOT EXISTS tour_note TEXT;
+  -- v4: board-defined columns; values live in listings.extra keyed by field id
+  ALTER TABLE boards ADD COLUMN IF NOT EXISTS fields JSONB NOT NULL DEFAULT '[]';
+  ALTER TABLE listings ADD COLUMN IF NOT EXISTS extra JSONB NOT NULL DEFAULT '{}';
   CREATE TABLE IF NOT EXISTS rankings (
     board_id TEXT NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
     "user" TEXT NOT NULL,
@@ -153,6 +156,27 @@ function cleanValue(field, v) {
   return String(v).slice(0, field === 'description' ? 5000 : 500);
 }
 
+export const FIELD_TYPES = ['text', 'number', 'yesno', 'link', 'date'];
+function cleanFields(list) {
+  const seen = new Set();
+  return (Array.isArray(list) ? list : []).slice(0, 40).flatMap((f) => {
+    const id = String(f?.id || '').toLowerCase();
+    const label = String(f?.label || '').trim().slice(0, 40);
+    if (!/^[a-z0-9]{1,12}$/.test(id) || !label || seen.has(id)) return [];
+    seen.add(id);
+    return [{ id, label, type: FIELD_TYPES.includes(f.type) ? f.type : 'text' }];
+  });
+}
+// Values for board-defined fields: { fieldId: string | number | boolean | null }. null removes.
+function cleanExtra(obj) {
+  const out = {};
+  for (const [k, v] of Object.entries(obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {}).slice(0, 60)) {
+    if (!/^[a-z0-9]{1,12}$/.test(k)) continue;
+    out[k] = v == null || v === '' ? null : typeof v === 'boolean' || typeof v === 'number' ? v : String(v).slice(0, 1000);
+  }
+  return out;
+}
+
 // Criteria are stored as { key: { weight: 0-3, must: bool, value?: number } }.
 function cleanCriteria(c) {
   const out = {};
@@ -178,7 +202,8 @@ export class Store {
   async getVersion(id) { return (await this.one('SELECT version FROM boards WHERE id = $1', [id]))?.version ?? null; }
   bump(id) { return this.q('UPDATE boards SET version = version + 1 WHERE id = $1', [id]); }
 
-  async updateBoard(id, { name, criteria }) {
+  async updateBoard(id, { name, criteria, fields }) {
+    if (fields) await this.q('UPDATE boards SET fields = $1 WHERE id = $2', [JSON.stringify(cleanFields(fields)), id]);
     if (name) await this.q('UPDATE boards SET name = $1 WHERE id = $2', [String(name).slice(0, 120), id]);
     if (criteria) await this.q('UPDATE boards SET criteria = $1 WHERE id = $2', [JSON.stringify(cleanCriteria(criteria)), id]);
   }
@@ -197,6 +222,10 @@ export class Store {
       const v = cleanValue(f, data[f]);
       if (v !== undefined) { cols.push(f); vals.push(v); }
     }
+    if (data.extra) {
+      const e = Object.fromEntries(Object.entries(cleanExtra(data.extra)).filter(([, v]) => v !== null));
+      cols.push('extra'); vals.push(JSON.stringify(e));
+    }
     const sql = `INSERT INTO listings (${cols.join(',')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(',')}) RETURNING *`;
     return this.one(sql, vals);
   }
@@ -210,6 +239,8 @@ export class Store {
       const v = cleanValue(f, data[f]);
       if (v !== undefined) add(`${f} = ?`, v);
     }
+    // Merge so two people editing different columns don't overwrite each other.
+    if (data.extra) add('extra = jsonb_strip_nulls(extra || ?::jsonb)', JSON.stringify(cleanExtra(data.extra)));
     if (['pending', 'approved', 'archived'].includes(data.status)) {
       add('status = ?', data.status);
       if (data.status === 'approved') add('approved_by = COALESCE(approved_by, ?)', user);

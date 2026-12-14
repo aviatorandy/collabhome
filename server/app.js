@@ -58,7 +58,7 @@ export function createApp({ getStore, fetcher = fetchPage }) {
   });
 
   app.patch('/api/boards/:boardId', loadBoard, async (req, res) => {
-    await req.store.updateBoard(req.board.id, { name: req.body?.name, criteria: req.body?.criteria });
+    await req.store.updateBoard(req.board.id, { name: req.body?.name, criteria: req.body?.criteria, fields: req.body?.fields });
     await changed(req, req.board.id);
     res.json(await req.store.getBoardRow(req.board.id));
   });

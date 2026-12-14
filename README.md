@@ -6,6 +6,8 @@ A shared board for apartment hunting with roommates or a partner.
 - **Add places** by address (manual form) or by listing link (autofill).
 - **Autofill, then a person approves.** Imported places land in *Needs review*, with autofilled fields highlighted, until someone checks them and approves.
 - **Best-match ranking.** A place everyone 👍 becomes a **Match** and jumps to the top. Set shared **criteria** (price, size, dogs allowed, laundry…) with weights and must-haves; places failing a must-have sink to the bottom. The rest sort by half criteria fit, half group opinion (thumbs plus everyone's drag order).
+- **Three views:** ranked **List**, Trello-style **Board** (drag cards between status columns), and a spreadsheet **Table** (click any cell to edit, click headers to sort).
+- **Your own columns** (text, number, yes/no, link, date) shared across every place, e.g. Commute, Laundry, Broker contact.
 - **👍 / 😐 / 👎** per person, **notes**, **star reviews**, and **extra info** fields.
 - **Photos:** paste (⌘V), drag in, or pick from your camera roll. Resized in the browser and stored in Postgres. The 1-click import also grabs the listing's own photos.
 - **Status & tours:** Interested → Tour requested → Tour scheduled (date/time + note) → Toured → Applied → Lease signed / Passed. Upcoming tours are pinned at the top.

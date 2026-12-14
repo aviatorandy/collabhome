@@ -70,6 +70,17 @@ test('import -> approve -> vote, note, review, rank', async (t) => {
   const photos = (await call('GET', `/api/boards/${board.id}`)).body.listings.find((x) => x.id === id).photos;
   assert.deepEqual(photos.map((p) => p.src), [src, 'https://img.example.com/a.jpg']);
 
+  // board-defined columns + merged per-place values
+  await call('PATCH', `/api/boards/${board.id}`, { fields: [{ id: 'commute', label: 'Commute (min)', type: 'number' }, { id: 'bad id!', label: 'x' }, { id: 'lau', label: 'Laundry', type: 'weird' }] });
+  await call('PATCH', `/api/listings/${id}`, { extra: { commute: 25 } });
+  await call('PATCH', `/api/listings/${id}`, { extra: { lau: 'Basement' } }, 'Alex');
+  let st = (await call('GET', `/api/boards/${board.id}`)).body;
+  assert.deepEqual(st.board.fields, [{ id: 'commute', label: 'Commute (min)', type: 'number' }, { id: 'lau', label: 'Laundry', type: 'text' }]);
+  assert.deepEqual(st.listings.find((x) => x.id === id).extra, { commute: 25, lau: 'Basement' });
+  await call('PATCH', `/api/listings/${id}`, { extra: { commute: null } });
+  st = (await call('GET', `/api/boards/${board.id}`)).body;
+  assert.deepEqual(st.listings.find((x) => x.id === id).extra, { lau: 'Basement' });
+
   // only the author can delete a note
   const cid = l.comments[0].id;
   assert.equal((await call('DELETE', `/api/comments/${cid}`, null, 'Alex')).status, 403);

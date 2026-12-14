@@ -108,7 +108,7 @@ function askName() {
 async function ensureName() { return me.name || askName(); }
 
 // ---------- app state ----------
-const state = { boardId: null, board: null, listings: [], rankings: {}, members: [], tab: 'rank', sort: 'best', openId: null, version: null };
+const state = { boardId: null, board: null, listings: [], rankings: {}, members: [], tab: localStorage.getItem('ch:tab') || 'rank', sort: 'best', tableSort: null, openId: null, version: null };
 
 function route() {
   const m = location.pathname.match(/^\/b\/([a-z0-9]+)/);
@@ -215,17 +215,19 @@ const SORTS = {
 
 function render() {
   if (!state.board) return;
-  const nameInput = h('input', { class: 'board-name', value: state.board.name, maxlength: 120, title: 'Rename board' });
+  const nameInput = h('input', { class: 'board-name', value: isLink(state.board.name) ? '' : state.board.name, placeholder: 'Name this board', maxlength: 120, title: 'Rename board' });
   nameInput.addEventListener('change', () => api('PATCH', `/api/boards/${state.boardId}`, { name: nameInput.value.trim() || state.board.name }));
 
   const tabs = [
-    ['rank', 'Ranking'],
+    ['rank', '☰ List'],
+    ['board', '▦ Board'],
+    ['table', '⊞ Table'],
     ['mine', 'My order'],
     ['review', 'Needs review', pending().length],
     ['archived', 'Archived', null],
   ];
   const tabEl = h('div', { class: 'tabs' }, tabs.map(([k, label, count]) => h('button', {
-    class: state.tab === k ? 'active' : '', onclick: () => { state.tab = k; render(); },
+    class: state.tab === k ? 'active' : '', onclick: () => { state.tab = k; localStorage.setItem('ch:tab', k); render(); },
   }, label, count ? h('span', { class: 'count' }, count) : null)));
 
   $app().replaceChildren(
@@ -237,7 +239,7 @@ function render() {
       h('button', { onclick: showCriteria }, '🎯 Criteria'),
       h('button', { onclick: shareBoard }, '🔗 Invite'),
       h('button', { onclick: showBookmarklet }, '🔖 Import'),
-      h('button', { class: 'primary', onclick: showAdd }, '+ Add place'),
+      h('button', { class: 'primary', onclick: () => showAdd() }, '+ Add place'),
     )),
     h('main', {}, tabEl, renderTab()),
   );
@@ -264,6 +266,8 @@ function renderTab() {
       h('p', { style: 'margin-top:0' }, h('b', {}, 'No places yet. '), 'Click ', h('b', {}, '+ Add place'), ' and paste a StreetEasy, Apartments.com or Zillow link.'),
       h('p', { style: 'margin-bottom:0' }, 'Invite your roommates or partner with ', h('b', {}, '🔗 Invite'), '. Everyone votes and drags their own order; set 🎯 Criteria to score places automatically.'));
   }
+  if (state.tab === 'table') return renderTable();
+  if (state.tab === 'board') return renderKanban();
   if (state.tab === 'mine') {
     const { ranked, unranked } = myOrder();
     const byId = new Map(approved().map((l) => [l.id, l]));
@@ -448,6 +452,195 @@ function enableDrag(list) {
     order.splice(order.indexOf(target) + (before ? 0 : 1), 0, dragId);
     saveMyOrder(order);
   });
+}
+
+// ---------- custom columns ----------
+const FIELD_TYPES = [['text', 'Text'], ['number', 'Number'], ['yesno', 'Yes / No'], ['link', 'Link'], ['date', 'Date']];
+const boardFields = () => state.board.fields || [];
+
+function showFieldEditor(field = null) {
+  const label = h('input', { value: field?.label || '', placeholder: 'e.g. Commute (min), Laundry, Broker contact', maxlength: 40 });
+  const type = h('select', {}, FIELD_TYPES.map(([v, t]) => h('option', { value: v, selected: (field?.type || 'text') === v }, t)));
+  const save = async () => {
+    const v = label.value.trim();
+    if (!v) return label.focus();
+    const list = boardFields().map((f) => (f.id === field?.id ? { ...f, label: v, type: type.value } : f));
+    if (!field) list.push({ id: Math.random().toString(36).slice(2, 8), label: v, type: type.value });
+    await api('PATCH', `/api/boards/${state.boardId}`, { fields: list });
+    closeModal();
+    toast(field ? 'Column updated' : `Added “${v}” to every place`);
+  };
+  label.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
+  showModal([
+    h('h2', {}, field ? 'Edit column' : 'Add a column'),
+    h('p', { class: 'muted small' }, 'Columns are shared by everyone and appear on every place. Fill them in from the table or a place’s details.'),
+    h('div', { class: 'grid2' }, h('label', {}, 'Name', label), h('label', {}, 'Type', type)),
+    h('div', { class: 'row', style: 'margin-top:14px' },
+      field ? h('button', { class: 'ghost danger', onclick: async () => {
+        if (!confirm(`Delete the “${field.label}” column and its values?`)) return;
+        await api('PATCH', `/api/boards/${state.boardId}`, { fields: boardFields().filter((f) => f.id !== field.id) });
+        closeModal();
+      } }, 'Delete column') : null,
+      h('span', { class: 'spacer' }), h('button', { onclick: closeModal }, 'Cancel'), h('button', { class: 'primary', onclick: save }, field ? 'Save' : 'Add column')),
+  ]);
+}
+
+function fmtExtra(f, v) {
+  if (v == null || v === '') return '';
+  if (f.type === 'yesno') return v === true || v === 'true' ? 'Yes' : 'No';
+  if (f.type === 'date') return new Date(v + 'T00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  if (f.type === 'number') return fmtNum(v);
+  return String(v);
+}
+
+// An input for one value; calls done(value) on commit, cancel() on Escape.
+function editorFor(type, value, done, cancel, options) {
+  let el;
+  if (type === 'select' || type === 'yesno' || type === 'fee') {
+    const opts = options || (type === 'fee' ? [['', 'Unknown'], ['true', 'No fee'], ['false', 'Has fee']] : [['', '—'], ['true', 'Yes'], ['false', 'No']]);
+    el = h('select', {}, opts.map(([v, t]) => h('option', { value: v, selected: String(value ?? '') === v }, t)));
+    el.onchange = () => done(el.value);
+  } else {
+    el = h('input', {
+      type: type === 'number' ? 'number' : type === 'date' ? 'date' : type === 'datetime' ? 'datetime-local' : 'text',
+      step: type === 'number' ? 'any' : null, value: value ?? '',
+    });
+    el.onkeydown = (e) => { if (e.key === 'Enter') el.blur(); if (e.key === 'Escape') { el.onblur = null; cancel(); } };
+  }
+  el.onblur = () => done(el.value);
+  setTimeout(() => { el.focus(); el.select?.(); }, 0);
+  return el;
+}
+
+// ---------- table (spreadsheet) view ----------
+const TABLE_COLS = [
+  { key: 'title', label: 'Place', type: 'text', w: 220 },
+  { key: 'stage', label: 'Status', type: 'select', options: STAGES, w: 140, show: (l) => stageLabel(l.stage) },
+  { key: 'votes', label: 'Votes', ro: true, w: 120, sort: (l) => l.votes.reduce((s, v) => s + v.value, 0) },
+  { key: 'price', label: 'Price', type: 'number', w: 90, show: (l) => fmtMoney(l.price) },
+  { key: 'beds', label: 'Beds', type: 'number', w: 60, show: (l) => (l.beds === 0 ? 'Studio' : fmtNum(l.beds)) },
+  { key: 'baths', label: 'Baths', type: 'number', w: 60 },
+  { key: 'sqft', label: 'Sq ft', type: 'number', w: 70, show: (l) => fmtNum(l.sqft) },
+  { key: 'ppsf', label: '$/ft²', ro: true, w: 70, sort: (l) => (l.price && l.sqft ? l.price / l.sqft : null), show: (l) => (l.price && l.sqft ? `$${(l.price / l.sqft).toFixed(2)}` : '') },
+  { key: 'neighborhood', label: 'Neighborhood', type: 'text', w: 140 },
+  { key: 'tour_at', label: 'Tour', type: 'datetime', w: 150, show: (l) => (l.tour_at ? fmtTour(l.tour_at) : ''), edit: (l) => toLocalInput(l.tour_at) },
+  { key: 'no_fee', label: 'Fee', type: 'fee', w: 80, show: (l) => (l.no_fee === true ? 'No fee' : l.no_fee === false ? 'Fee' : '') },
+  { key: 'available', label: 'Available', type: 'text', w: 100 },
+  { key: 'address', label: 'Address', type: 'text', w: 220 },
+];
+
+async function saveCell(l, col, raw) {
+  let body;
+  if (col.field) {
+    const f = col.field;
+    const v = raw === '' ? null : f.type === 'number' ? Number(raw) : f.type === 'yesno' ? raw === 'true' : raw;
+    if ((l.extra?.[f.id] ?? null) === v) return render();
+    body = { extra: { [f.id]: v } };
+  } else {
+    let v = raw === '' ? null : raw;
+    if (col.key === 'tour_at' && v) v = new Date(v).toISOString();
+    if (col.key === 'no_fee') v = raw === '' ? null : raw === 'true';
+    body = { [col.key]: v };
+    if (col.key === 'tour_at' && v && ['interested', 'tour_requested'].includes(l.stage)) body.stage = 'tour_scheduled';
+  }
+  await api('PATCH', `/api/listings/${l.id}`, body);
+}
+
+function renderTable() {
+  const custom = boardFields().map((f) => ({
+    key: `x_${f.id}`, label: f.label, field: f, type: f.type, w: 130,
+    show: (l) => fmtExtra(f, l.extra?.[f.id]), edit: (l) => (f.type === 'yesno' ? String(l.extra?.[f.id] ?? '') : l.extra?.[f.id] ?? ''),
+    sort: (l) => l.extra?.[f.id] ?? null,
+  }));
+  // Your own columns sit right after the basics so they're visible without scrolling.
+  const at = TABLE_COLS.findIndex((c) => c.key === 'sqft') + 1;
+  const cols = [...TABLE_COLS.slice(0, at), ...custom, ...TABLE_COLS.slice(at)];
+  let rows = ranked().map((r) => r.l);
+  const ts = state.tableSort;
+  if (ts) {
+    const col = cols.find((c) => c.key === ts.key);
+    const val = col?.sort || ((l) => l[ts.key]);
+    rows = [...rows].sort((a, b) => {
+      const x = val(a); const y = val(b);
+      if (x == null && y == null) return 0;
+      if (x == null) return 1;
+      if (y == null) return -1;
+      return (x > y ? 1 : x < y ? -1 : 0) * ts.dir;
+    });
+  }
+  const sortBy = (key) => { state.tableSort = ts?.key === key ? (ts.dir === 1 ? { key, dir: -1 } : null) : { key, dir: 1 }; render(); };
+  const head = h('tr', {},
+    h('th', { class: 'sticky-col', style: 'width:56px' }, ''),
+    cols.map((c) => h('th', { style: `min-width:${c.w}px`, onclick: () => sortBy(c.key), title: c.field ? 'Click to sort · ✎ to edit column' : 'Click to sort' },
+      c.label, ts?.key === c.key ? (ts.dir === 1 ? ' ▲' : ' ▼') : '',
+      c.field ? h('button', { class: 'th-edit', title: 'Edit column', onclick: (e) => { e.stopPropagation(); showFieldEditor(c.field); } }, '✎') : null)),
+    h('th', { class: 'add-col' }, h('button', { class: 'small', onclick: () => showFieldEditor() }, '+ Column')));
+  const cell = (l, c) => {
+    const td = h('td', { class: c.ro ? 'ro' : 'editable' });
+    const draw = () => {
+      if (c.key === 'votes') return td.replaceChildren(voteButtons(l));
+      const text = c.show ? c.show(l) : l[c.key] ?? '';
+      td.replaceChildren(c.key === 'title' ? h('b', {}, text || l.address || 'Untitled') : text);
+    };
+    draw();
+    if (!c.ro) td.onclick = () => {
+      if (td.querySelector('input,select')) return;
+      const value = c.edit ? c.edit(l) : c.key === 'no_fee' ? String(l.no_fee ?? '') : l[c.key];
+      const options = c.options?.map(([v, t]) => [v, t]);
+      const ed = editorFor(c.type, value, (v) => { saveCell(l, c, v); }, draw, options);
+      td.replaceChildren(ed);
+      ed.focus();
+    };
+    return td;
+  };
+  const body = rows.map((l) => h('tr', {},
+    h('td', { class: 'sticky-col' }, h('button', { class: 'row-open', title: 'Open details', onclick: () => openDetail(l.id) },
+      coverOf(l) ? h('img', { src: coverOf(l), referrerpolicy: 'no-referrer' }) : '🏢')),
+    cols.map((c) => cell(l, c)),
+    h('td', {})));
+  return h('div', {},
+    h('p', { class: 'muted small', style: 'margin-top:0' }, 'Click any cell to edit · click a header to sort · ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); showFieldEditor(); } }, 'add your own column'), '. Changes save instantly for everyone.'),
+    rows.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'sheet' }, h('thead', {}, head), h('tbody', {}, body)))
+      : h('div', { class: 'hint' }, 'No places yet. Click + Add place.'));
+}
+
+// ---------- board (kanban) view ----------
+function renderKanban() {
+  const order = new Map(ranked().map((r, i) => [r.l.id, i]));
+  const cols = STAGES.map(([key, label]) => {
+    const items = approved().filter((l) => (l.stage || 'interested') === key).sort((a, b) => order.get(a.id) - order.get(b.id));
+    const col = h('div', { class: 'kcol', 'data-stage': key },
+      h('div', { class: 'khead' }, label, h('span', { class: 'kcount' }, items.length)),
+      items.map((l) => {
+        const ups = l.votes.filter((v) => v.value > 0).length;
+        const mehs = l.votes.filter((v) => v.value === 0).length;
+        const downs = l.votes.filter((v) => v.value < 0).length;
+        return h('div', { class: 'kcard', draggable: 'true', 'data-id': l.id, onclick: () => openDetail(l.id) },
+          coverOf(l) ? h('img', { src: coverOf(l), referrerpolicy: 'no-referrer', loading: 'lazy', onerror: (e) => e.target.remove() }) : null,
+          h('div', { class: 'kbody' },
+            h('b', {}, l.title || l.address || 'Untitled'),
+            h('div', { class: 'small' }, [l.price ? fmtMoney(l.price) : null, bedsLabel(l.beds), l.neighborhood].filter(Boolean).join(' · ')),
+            l.tour_at ? h('div', { class: 'small ktour' }, `🗓 ${fmtTour(l.tour_at)}`) : null,
+            h('div', { class: 'small muted' }, `👍 ${ups}  😐 ${mehs}  👎 ${downs}`, l.photos.length ? `  📷 ${l.photos.length}` : '', l.comments.length ? `  💬 ${l.comments.length}` : '')));
+      }));
+    col.addEventListener('dragover', (e) => { e.preventDefault(); col.classList.add('over'); });
+    col.addEventListener('dragleave', (e) => { if (!col.contains(e.relatedTarget)) col.classList.remove('over'); });
+    col.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      col.classList.remove('over');
+      const id = Number(e.dataTransfer.getData('text/plain'));
+      const l = state.listings.find((x) => x.id === id);
+      if (!l || l.stage === key) return;
+      l.stage = key; // optimistic
+      render();
+      await api('PATCH', `/api/listings/${id}`, { stage: key });
+      if (key === 'tour_scheduled' && !l.tour_at) { toast('Pick a tour time'); openDetail(id); }
+    });
+    return col;
+  });
+  const wrap = h('div', { class: 'kanban' }, cols);
+  wrap.addEventListener('dragstart', (e) => { const c = e.target.closest('.kcard'); if (c) e.dataTransfer.setData('text/plain', c.dataset.id); });
+  return h('div', {}, h('p', { class: 'muted small', style: 'margin-top:0' }, 'Drag cards between columns to update status. Click a card for photos, notes and tour details.'), wrap);
 }
 
 // ---------- criteria ----------
@@ -799,8 +992,17 @@ function listingForm(l = {}, { highlight = [] } = {}) {
     h('button', { type: 'button', class: 'small', onclick: () => { custom.push({ key: '', value: '' }); drawCustom(); customBox.querySelector('.kv:last-of-type input')?.focus(); } }, '+ Add info (commute, laundry, landlord…)'));
   drawCustom();
 
+  const extraInputs = {};
+  const extraEls = boardFields().map((f) => {
+    const v = l.extra?.[f.id];
+    const input = f.type === 'yesno'
+      ? h('select', {}, [['', '—'], ['true', 'Yes'], ['false', 'No']].map(([o, t]) => h('option', { value: o, selected: String(v ?? '') === o }, t)))
+      : h('input', { type: f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : f.type === 'link' ? 'url' : 'text', step: f.type === 'number' ? 'any' : null, value: v ?? '' });
+    extraInputs[f.id] = [f, input];
+    return h('label', {}, f.label, input);
+  });
   const el = h('div', {},
-    h('div', { class: 'grid2' }, fields),
+    h('div', { class: 'grid2' }, fields, extraEls),
     h('label', { style: 'margin-top:10px' }, 'Amenities', auto.has('amenities') ? h('span', { class: 'auto-tag' }, 'AUTO') : null),
     amenBox,
     h('label', { style: 'margin-top:12px' }, 'Extra info'),
@@ -812,6 +1014,10 @@ function listingForm(l = {}, { highlight = [] } = {}) {
       out[k] = k === 'no_fee' ? (v === '' ? null : v === 'true') : v === '' ? null : v;
     }
     out.amenities = amenities;
+    out.extra = Object.fromEntries(Object.entries(extraInputs).map(([id, [f, input]]) => {
+      const v = input.value.trim();
+      return [id, v === '' ? null : f.type === 'number' ? Number(v) : f.type === 'yesno' ? v === 'true' : v];
+    }));
     out.custom = custom.filter((c) => c.key.trim() || c.value.trim()).map((c) => ({ key: c.key.trim(), value: c.value.trim() }));
     return out;
   };
@@ -894,6 +1100,7 @@ function openDetail(id) {
       ['Neighborhood', l.neighborhood],
       ['Broker fee', l.no_fee === true ? 'No fee' : l.no_fee === false ? 'Yes' : null],
       ['Available', l.available],
+      ...boardFields().map((f) => [f.label, f.type === 'link' && safeUrl(l.extra?.[f.id]) ? h('a', { href: l.extra[f.id], target: '_blank', rel: 'noopener noreferrer' }, 'Open ↗') : (fmtExtra(f, l.extra?.[f.id]) || h('span', { class: 'muted' }, '—'))]),
       ...l.custom.map((c) => [c.key || 'Note', c.value]),
     ].filter(([, v]) => v);
     return h('div', {},
