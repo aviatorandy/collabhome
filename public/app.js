@@ -38,10 +38,18 @@ function toast(msg) {
   toast.timer = setTimeout(() => t.classList.remove('show'), 2600);
 }
 
+// Signed-in account (from /api/me), or null. A signed-in person's name is their account name.
+let account = null;
+let signInReady = true; // false until email sending is set up on the server
 const me = {
-  get name() { return localStorage.getItem('ch:name') || ''; },
+  get name() { return account?.name || localStorage.getItem('ch:name') || ''; },
   set name(v) { localStorage.setItem('ch:name', v); },
 };
+async function loadMe() {
+  try { const r = await fetch('/api/me'); const d = await r.json(); signInReady = d.signIn !== false; account = d.user; account && (account.boards = d.boards); } catch { account = null; }
+  if (account?.name) localStorage.setItem('ch:name', account.name);
+  return account;
+}
 function rememberBoard(board) {
   if (/^Example · /.test(board.name || '')) return;
   const list = JSON.parse(localStorage.getItem('ch:boards') || '[]').filter((b) => b.id !== board.id);
@@ -60,7 +68,13 @@ async function api(method, path, body) {
   if (method !== 'GET' && state.boardId && res.ok) { clearTimeout(api.t); api.t = setTimeout(() => refresh().catch(() => {}), 60); }
   if (res.status === 204) return null;
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) { const e = new Error(data.error || `Request failed (${res.status})`); Object.assign(e, data); throw e; }
+  if (!res.ok) {
+    const e = new Error(data.error || `Request failed (${res.status})`); Object.assign(e, data);
+    if (data.needLogin && method !== 'GET') showSignIn({ why: data.error });
+    else if (data.needName) askName();
+    else if (data.viewOnly) toast(data.error);
+    throw e;
+  }
   return data;
 }
 
@@ -90,9 +104,12 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal
 function askName() {
   return new Promise((resolve) => {
     const input = h('input', { placeholder: 'E.g. Andy', value: me.name, maxlength: 40 });
-    const save = () => {
+    const save = async () => {
       const v = input.value.trim();
       if (!v) return input.focus();
+      if (account) {
+        try { account = { ...account, ...(await api('PATCH', '/api/me', { name: v })).user }; } catch (e) { return toast(e.message); }
+      }
       me.name = v;
       closeModal();
       resolve(v);
@@ -101,13 +118,91 @@ function askName() {
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
     showModal([
       h('h2', {}, 'What should we call you?'),
-      h('p', { class: 'muted small' }, 'Your name shows on your votes, comments, reviews and ranking. No account needed.'),
+      h('p', { class: 'muted small' }, account ? 'Your name shows on your votes, notes and reviews on every board.' : 'Your name shows on your votes, comments, reviews and ranking. No account needed.'),
       input,
       h('div', { class: 'row', style: 'margin-top:14px;justify-content:flex-end' }, h('button', { class: 'primary', onclick: save }, 'Continue')),
     ]);
   });
 }
-async function ensureName() { return me.name || askName(); }
+async function ensureName() {
+  if (account) return account.name || askName();
+  return me.name || askName();
+}
+
+// ---------- sign in ----------
+function showSignIn({ why } = {}) {
+  return new Promise((resolve) => {
+    const email = h('input', { type: 'email', placeholder: 'you@email.com', autocomplete: 'email', inputmode: 'email' });
+    const code = h('input', { placeholder: '6-digit code', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 6, class: 'code-input' });
+    const msg = h('p', { class: 'muted small' });
+    const body = h('div', {});
+    const step1 = () => body.replaceChildren(
+      h('h2', {}, 'Sign in'),
+      h('p', { class: 'muted small' }, why || 'Your boards on every device, and only people you invite can edit.'),
+      email,
+      h('div', { class: 'row', style: 'margin-top:14px;justify-content:flex-end' }, h('button', { onclick: closeModal }, 'Cancel'), h('button', { class: 'primary', onclick: send }, 'Email me a code')));
+    const send = async () => {
+      const v = email.value.trim();
+      if (!v) return email.focus();
+      try {
+        const r = await api('POST', '/api/auth/start', { email: v, next: location.pathname + location.search });
+        if (r.dev) console.log('dev sign-in code', r.dev.code);
+      } catch (e) { return toast(e.message); }
+      body.replaceChildren(
+        h('h2', {}, 'Check your email'),
+        h('p', { class: 'muted small' }, `We sent a code to ${v}. Type it here, or tap the link in the email.`),
+        code, msg,
+        h('div', { class: 'row', style: 'margin-top:14px;justify-content:space-between' }, h('button', { onclick: step1 }, '← Different email'), h('button', { class: 'primary', onclick: verify }, 'Sign in')));
+      code.focus();
+    };
+    const verify = async () => {
+      try { await api('POST', '/api/auth/verify', { email: email.value.trim(), code: code.value }); } catch (e) { msg.textContent = e.message; return; }
+      closeModal();
+      await afterSignIn();
+      resolve(account);
+    };
+    email.addEventListener('keydown', (e) => { if (e.key === 'Enter') send(); });
+    code.addEventListener('input', () => { if (code.value.replace(/\D/g, '').length === 6) verify(); });
+    step1();
+    showModal(body);
+  });
+}
+async function afterSignIn() {
+  await loadMe();
+  if (account && !account.name) await askName();
+  toast(`Signed in as ${account?.name || account?.email}`);
+  if (state.boardId) { await joinBoard().catch(() => {}); await refresh(); } else loadMe().finally(route);
+}
+async function signOut() {
+  await api('POST', '/api/auth/logout');
+  account = null;
+  toast('Signed out');
+  route();
+}
+function accountButton() {
+  return account
+    ? h('button', { class: 'pill acct', title: account.email, onclick: () => showModal([
+      h('h2', {}, account.name || 'Your account'), h('p', { class: 'muted small' }, `Signed in as ${account.email}`),
+      h('div', { class: 'row', style: 'margin-top:14px;justify-content:space-between' },
+        h('button', { onclick: () => { closeModal(); askName(); } }, 'Change name'),
+        h('button', { onclick: () => { closeModal(); signOut(); } }, 'Sign out'))]) }, `👤 ${account.name || 'Account'}`)
+    : signInReady ? h('button', { class: 'pill', onclick: () => showSignIn() }, 'Sign in') : null;
+}
+async function renderLogin() {
+  const q = new URLSearchParams(location.search);
+  $app().replaceChildren(h('div', { class: 'landing' }, h('div', { class: 'logo' }, 'aptpilot'), h('p', { style: 'margin-top:40px' }, 'Signing you in…')));
+  try {
+    await api('POST', '/api/auth/verify', { token: q.get('t') });
+  } catch (e) {
+    $app().replaceChildren(h('div', { class: 'landing' }, h('div', { class: 'logo' }, 'aptpilot'), h('h2', {}, 'That link expired'), h('p', {}, e.message), h('button', { class: 'primary pill', onclick: () => { history.replaceState({}, '', '/'); showSignIn(); route(); } }, 'Send a new one')));
+    return;
+  }
+  const next = /^\/[^/]/.test(q.get('next') || '') ? q.get('next') : '/';
+  history.replaceState({}, '', next);
+  await loadMe();
+  if (account && !account.name) await askName();
+  route();
+}
 
 // ---------- app state ----------
 const state = { boardId: null, board: null, listings: [], rankings: {}, members: [], tab: ['board', 'table'].includes(localStorage.getItem('ch:tab')) ? 'rank' : localStorage.getItem('ch:tab') || 'rank', sort: 'best', openId: null, version: null };
@@ -115,6 +210,7 @@ const state = { boardId: null, board: null, listings: [], rankings: {}, members:
 function route() {
   const m = location.pathname.match(/^\/b\/([a-z0-9]+)/);
   if (m) loadBoard(m[1]);
+  else if (location.pathname === '/login') renderLogin();
   else if (location.pathname === '/feedback') renderFeedbackPage();
   else renderHome();
 }
@@ -139,7 +235,8 @@ function renderHome() {
     route();
   };
   name.addEventListener('keydown', (e) => { if (e.key === 'Enter') create(); });
-  const recent = JSON.parse(localStorage.getItem('ch:boards') || '[]').filter((b) => !isExample(b.name));
+  const mine = (account?.boards || []).map((b) => ({ id: b.id, name: b.name }));
+  const recent = [...mine, ...JSON.parse(localStorage.getItem('ch:boards') || '[]').filter((b) => !mine.some((m) => m.id === b.id))].filter((b) => !isExample(b.name));
   const boardsBox = h('div', { class: 'home-boards' });
 
   const mini = (img, title, meta, badge, color) => h('div', { class: 'mini' },
@@ -147,20 +244,20 @@ function renderHome() {
     h('div', {}, h('b', {}, title), h('div', { class: 'muted small' }, meta)));
 
   $app().replaceChildren(h('div', { class: 'landing' },
-    h('div', { class: 'logo' }, 'aptpilot'),
+    h('div', { class: 'topbar' }, h('div', { class: 'logo' }, 'aptpilot'), accountButton()),
     h('section', { class: 'hero' },
       h('div', { class: 'hero-copy' },
         h('h1', {}, 'Your apartment search on autopilot.'),
         h('p', { class: 'lede' }, 'Save listings from anywhere, automatically rank them by your must-haves, and track every apartment together.'),
         h('div', { class: 'start' }, name, h('button', { class: 'primary pill', onclick: create }, 'Start a board →')),
-        h('a', { class: 'example-link', href: '#', onclick: example }, 'See an example board ↗')),
+        h('a', { class: 'example-link', href: '#', onclick: example }, 'See an example board ↗'),
+        boardsBox),
       h('div', { class: 'hero-art', 'aria-hidden': 'true' },
         mini('/demo/1.svg', '418 Bergen St', '$3,150 · 1 bd · Park Slope', '🗓 Tour Sat 11 AM', '#2563eb'),
         mini('/demo/2.svg', '77 Clinton Ave', '$2,890 · 1 bd · Clinton Hill', '👀 Toured', '#7c3aed'),
         mini('/demo/4.svg', '55 Wythe Ave', '$3,600 · 1 bd · Williamsburg', '📝 Applied', '#4338ca'),
         h('div', { class: 'bubble b1' }, h('span', { class: 'avatar' }, 'J'), 'laundry in the unit!! 😍'),
         h('div', { class: 'bubble b2 me' }, 'booking a tour for sat', h('span', { class: 'avatar me' }, 'S')))),
-    boardsBox,
     h('section', { class: 'explain' },
       [['🔗', 'Save from anywhere', 'Paste a listing link from any rental site, or a PDF from your phone.'],
         ['💘', 'Find your matches', 'Set your must-haves once. Every place gets ranked against them.'],
@@ -249,14 +346,26 @@ function startPolling() {
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && state.boardId) refresh().catch(() => {}); });
 
+const access = () => state.access || { owned: false, role: 'editor', people: [] };
+const canEditBoard = () => ['owner', 'editor'].includes(access().role);
+const inviteKey = () => `ch:invite:${state.boardId}`;
 async function joinBoard() {
-  if (me.name && state.boardId && !state.members.includes(me.name)) {
-    await api('POST', `/api/boards/${state.boardId}/members`, {});
+  if (!state.boardId) return;
+  const a = access();
+  if (a.owned) {
+    const invite = sessionStorage.getItem(inviteKey());
+    if (a.role || !invite || !account?.name) return;
+    try { await api('POST', `/api/boards/${state.boardId}/members`, { invite }); toast('You joined this board'); } catch {}
+    sessionStorage.removeItem(inviteKey());
+    return;
   }
+  if (me.name && !state.members.includes(me.name)) await api('POST', `/api/boards/${state.boardId}/members`, {});
 }
 
 async function loadBoard(id) {
   state.boardId = id;
+  const inv = new URLSearchParams(location.search).get('invite');
+  if (inv) { sessionStorage.setItem(`ch:invite:${id}`, inv); history.replaceState({}, '', location.pathname + location.hash); }
   try {
     await refresh();
   } catch (e) {
@@ -265,7 +374,11 @@ async function loadBoard(id) {
     return;
   }
   rememberBoard(state.board);
-  if (!isExample(state.board.name)) { await ensureName(); await joinBoard(); }
+  if (!isExample(state.board.name)) {
+    if (!access().owned) await ensureName();
+    else if (!access().role && sessionStorage.getItem(inviteKey()) && !account) await showSignIn({ why: 'You were invited to this board. Sign in to join.' });
+    await joinBoard();
+  }
   await refresh();
   startPolling();
   handleImportHash();
@@ -282,7 +395,7 @@ async function loadBoard(id) {
 
 async function refresh() {
   const data = await api('GET', `/api/boards/${state.boardId}`);
-  Object.assign(state, { board: data.board, listings: data.listings, rankings: data.rankings, members: data.members, version: data.board.version });
+  Object.assign(state, { board: data.board, listings: data.listings, rankings: data.rankings, members: data.members, access: data.access, version: data.board.version });
   document.title = `${data.board.name} · AptPilot`;
   render();
 }
@@ -334,15 +447,19 @@ function render() {
     h('header', { class: 'top' }, h('div', { class: 'inner' },
       h('a', { class: 'brand', href: '/' }, '🏠'),
       nameInput,
-      h('div', { class: 'members', title: 'People on this board' }, state.members.map((m) => h('span', { class: 'avatar' + (m === me.name ? ' me' : ''), title: m === me.name ? `${m} (you, click to rename)` : m, onclick: m === me.name ? askName : null }, m.slice(0, 1).toUpperCase()))),
+      h('div', { class: 'members', title: 'People on this board', onclick: shareBoard, style: 'cursor:pointer' }, state.members.map((m) => h('span', { class: 'avatar' + (m === me.name ? ' me' : ''), title: m }, m.slice(0, 1).toUpperCase()))),
       h('span', { class: 'spacer' }),
       h('button', { class: 'pill hide-sm', onclick: showCriteria }, '🎯 criteria'),
-      h('button', { class: 'pill', onclick: shareBoard }, '🔗 invite'),
+      h('button', { class: 'pill', onclick: shareBoard }, '👥 people'),
       h('button', { class: 'pill hide-sm', onclick: showDocs }, '📄 docs'),
-      h('button', { class: 'pill hide-sm', onclick: showBookmarklet }, '🔖 import button'),
-      h('button', { class: 'primary pill', onclick: () => showAdd() }, '+ add place'),
+      canEditBoard() ? h('button', { class: 'pill hide-sm', onclick: showBookmarklet }, '🔖 import button') : null,
+      accountButton(),
+      canEditBoard() ? h('button', { class: 'primary pill', onclick: () => showAdd() }, '+ add place') : null,
     )),
-    h('main', {}, isExample(state.board.name) ? h('div', { class: 'example-bar' }, h('span', {}, '👀 This is an example board. Click around, vote, move places along.'), h('a', { class: 'primary pill', href: '/' }, 'Start your own →')) : null, tabEl, renderTab()),
+    h('main', {}, access().owned && !canEditBoard() ? h('div', { class: 'example-bar' },
+      h('span', {}, access().role === 'viewer' ? '👀 You can view this board. The owner can give you edit access.' : account ? '👀 View only. Ask the owner for an invite link to edit.' : '👀 View only. Sign in if you’re on this board.'),
+      account ? null : h('button', { class: 'primary pill', onclick: () => showSignIn() }, 'Sign in')) : null,
+      isExample(state.board.name) ? h('div', { class: 'example-bar' }, h('span', {}, '👀 This is an example board. Click around, vote, move places along.'), h('a', { class: 'primary pill', href: '/' }, 'Start your own →')) : null, tabEl, renderTab()),
   );
   if (state.openId) {
     const l = state.listings.find((x) => x.id === state.openId);
@@ -825,13 +942,45 @@ function whySection(l) {
 }
 
 // ---------- invite & bookmarklet ----------
+const ROLE_LABEL = { owner: 'Owner', editor: 'Can edit', viewer: 'View only' };
 function shareBoard() {
-  const link = `${location.origin}/b/${state.boardId}`;
-  navigator.clipboard?.writeText(link).then(() => toast('Invite link copied'), () => {});
+  const a = access();
+  const viewLink = `${location.origin}/b/${state.boardId}`;
+  const editLink = a.invite ? `${viewLink}?invite=${a.invite}` : null;
+  const copyRow = (label, hint, link) => h('div', { class: 'share-row' },
+    h('div', {}, h('b', {}, label), h('div', { class: 'muted small' }, hint)),
+    h('button', { class: 'pill', onclick: () => navigator.clipboard?.writeText(link).then(() => toast('Link copied'), () => prompt('Copy this link', link)) }, 'Copy link'));
+  const isOwner = a.role === 'owner';
+  const people = (a.people || []).map((p) => h('div', { class: 'person' },
+    h('span', { class: 'avatar' + (p.me ? ' me' : '') }, p.name.slice(0, 1).toUpperCase()),
+    h('div', { style: 'flex:1;min-width:0' }, h('b', {}, p.name, p.me ? ' (you)' : ''), a.owned && !p.signedIn ? h('div', { class: 'muted small' }, 'Not signed in') : null),
+    !a.owned ? null
+      : isOwner && !p.me ? h('select', { onchange: async (e) => {
+        const v = e.target.value;
+        try {
+          if (v === 'remove') { if (!confirm(`Remove ${p.name} from this board?`)) return shareBoard(); await api('DELETE', `/api/boards/${state.boardId}/members/${encodeURIComponent(p.name)}`); }
+          else { if (v === 'owner' && !confirm(`Make ${p.name} the owner? You'll become an editor.`)) return shareBoard(); await api('PATCH', `/api/boards/${state.boardId}/members/${encodeURIComponent(p.name)}`, { role: v }); }
+          await refresh(); shareBoard();
+        } catch (err) { toast(err.message); shareBoard(); }
+      } }, ['owner', 'editor', 'viewer'].map((r) => h('option', { value: r, selected: p.role === r }, ROLE_LABEL[r])), h('option', { value: 'remove' }, 'Remove'))
+        : h('span', { class: 'muted small' }, ROLE_LABEL[p.role] || '')));
+  const protect = async () => {
+    if (!account) { closeModal(); await showSignIn({ why: 'Sign in to become this board’s owner.' }); if (!account) return; }
+    await ensureName();
+    try { await api('POST', `/api/boards/${state.boardId}/claim`); await refresh(); toast('You own this board now'); shareBoard(); } catch (e) { toast(e.message); }
+  };
   showModal([
-    h('h2', {}, 'Invite people'),
-    h('p', { class: 'muted small' }, 'Anyone with this link can view and contribute. They just pick a name, no sign-up.'),
-    h('input', { value: link, readonly: true, onfocus: (e) => e.target.select() }),
+    h('h2', {}, 'People'),
+    a.owned
+      ? [editLink ? copyRow('Invite to edit', 'They sign in and can add, vote and comment.', editLink) : null,
+        copyRow('View-only link', 'Anyone with it can look, not change.', viewLink)]
+      : [copyRow('Board link', 'Anyone with this link can view and edit.', viewLink),
+        isExample(state.board.name) || !signInReady ? null : h('div', { class: 'protect' },
+          h('div', {}, h('b', {}, '🔒 Protect this board'), h('div', { class: 'muted small' }, 'Become the owner. Only people you invite can edit; you choose who can edit or just view.')),
+          h('button', { class: 'primary pill', onclick: protect }, 'Protect'))],
+    h('h4', { style: 'margin:18px 0 6px' }, 'On this board'),
+    h('div', { class: 'people' }, people),
+    isOwner ? h('p', { class: 'muted small' }, 'Only you, the owner, can change roles. ', h('a', { href: '#', onclick: async (e) => { e.preventDefault(); if (!confirm('Make a new invite link? The old one stops working.')) return; await api('POST', `/api/boards/${state.boardId}/invite`); await refresh(); shareBoard(); toast('New invite link made'); } }, 'Reset invite link')) : null,
     h('div', { class: 'row', style: 'margin-top:14px;justify-content:flex-end' }, h('button', { class: 'primary', onclick: closeModal }, 'Done')),
   ]);
 }
@@ -1543,4 +1692,4 @@ if (/^collabhome(-[a-z0-9-]+)?\.vercel\.app$/.test(location.hostname)) {
   const data = Object.fromEntries(carryKeys.map((k) => [k, localStorage.getItem(k)]).filter(([, v]) => v));
   const q = Object.keys(data).length ? `?move=${encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify(data)))))}` : '';
   location.replace(`https://${HOME_HOST}${location.pathname}${q}${location.hash}`);
-} else route();
+} else loadMe().finally(route);

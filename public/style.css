@@ -389,3 +389,15 @@ main { max-width: 980px; margin: 0 auto; padding: 8px 18px 60px; }
   .board-row .board-go { grid-column: 3; grid-row: 1 / span 2; }
 }
 .example-bar a.primary { background: var(--ink); color: #fff; padding: 8px 14px; border-radius: 999px; font-weight: 700; }
+/* Sign in + people */
+.topbar { display: flex; justify-content: space-between; align-items: center; }
+.code-input { font-size: 24px; letter-spacing: 8px; text-align: center; font-weight: 800; }
+.share-row, .protect { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid #f0f0f3; }
+.protect { background: #fff3fb; border: 1.5px solid var(--pink); border-radius: 14px; padding: 12px 14px; margin-top: 12px; }
+.share-row button, .protect button { white-space: nowrap; }
+.people { display: flex; flex-direction: column; gap: 8px; }
+.person { display: flex; gap: 10px; align-items: center; }
+.person .avatar { margin: 0; }
+.person select { width: auto; padding: 6px 10px; border-radius: 999px; }
+.acct { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hero-copy .home-boards { margin-top: 26px; }

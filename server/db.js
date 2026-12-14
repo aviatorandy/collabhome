@@ -1,7 +1,10 @@
 // Postgres storage. Production uses DATABASE_URL (e.g. Neon via the Vercel
 // Marketplace). Without it, an embedded Postgres (PGlite) is used so local
 // dev and tests need no database server.
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomInt, createHash } from 'node:crypto';
+
+const sha = (v) => createHash('sha256').update(String(v)).digest('hex');
+export const ROLES = ['owner', 'editor', 'viewer'];
 
 export const LISTING_FIELDS = [
   'title', 'address', 'unit', 'neighborhood', 'price', 'beds', 'baths', 'sqft',
@@ -111,6 +114,32 @@ const SCHEMA = `
     text TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
   );
+  -- v8: sign-in (email link or code) and board roles
+  CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE,
+    name TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE TABLE IF NOT EXISTS login_codes (
+    token_hash TEXT PRIMARY KEY,
+    code_hash TEXT NOT NULL,
+    email TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    used BOOLEAN NOT NULL DEFAULT false,
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE INDEX IF NOT EXISTS login_codes_email ON login_codes(email);
+  CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  ALTER TABLE members ADD COLUMN IF NOT EXISTS user_id TEXT;
+  ALTER TABLE members ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'editor';
+  CREATE INDEX IF NOT EXISTS members_user ON members(user_id);
+  ALTER TABLE boards ADD COLUMN IF NOT EXISTS invite_token TEXT;
 `;
 
 // Application documents each person can tick off.
@@ -253,6 +282,101 @@ export class Store {
   joinBoard(id, name) {
     return this.q('INSERT INTO members (board_id, name) VALUES ($1, $2) ON CONFLICT DO NOTHING', [id, name]);
   }
+  // ----- accounts -----
+  async createLogin(email) {
+    const recent = await this.one(`SELECT count(*)::int AS n FROM login_codes WHERE email = $1 AND created_at > now() - interval '1 hour'`, [email]);
+    if (recent.n >= 6) return null;
+    const token = randomBytes(24).toString('base64url');
+    const code = String(randomInt(0, 1e6)).padStart(6, '0');
+    await this.q(`INSERT INTO login_codes (token_hash, code_hash, email, expires_at) VALUES ($1, $2, $3, now() + interval '20 minutes')`,
+      [sha(token), sha(`${email}:${code}`), email]);
+    return { token, code };
+  }
+  // Returns the email if the link token or the 6-digit code is valid. Codes allow 5 tries.
+  async useLogin({ token, email, code }) {
+    let row;
+    if (token) row = await this.one('SELECT * FROM login_codes WHERE token_hash = $1', [sha(token)]);
+    else if (email && code) {
+      row = await this.one('SELECT * FROM login_codes WHERE email = $1 AND NOT used ORDER BY created_at DESC LIMIT 1', [email]);
+      if (row && row.code_hash !== sha(`${email}:${code}`)) {
+        await this.q('UPDATE login_codes SET attempts = attempts + 1, used = attempts >= 4 WHERE token_hash = $1', [row.token_hash]);
+        return null;
+      }
+    }
+    if (!row || row.used || new Date(row.expires_at) < new Date()) return null;
+    await this.q('UPDATE login_codes SET used = true WHERE token_hash = $1', [row.token_hash]);
+    return row.email;
+  }
+  async userByEmail(email) {
+    return (await this.one('SELECT * FROM users WHERE email = $1', [email]))
+      || this.one('INSERT INTO users (id, email) VALUES ($1, $2) ON CONFLICT (email) DO UPDATE SET email = excluded.email RETURNING *', [newId(12), email]);
+  }
+  async createSession(userId) {
+    const token = randomBytes(32).toString('base64url');
+    await this.q('INSERT INTO sessions (token_hash, user_id) VALUES ($1, $2)', [sha(token), userId]);
+    return token;
+  }
+  userForSession(token) {
+    return token ? this.one('SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = $1', [sha(token)]) : null;
+  }
+  endSession(token) { return this.q('DELETE FROM sessions WHERE token_hash = $1', [sha(token)]); }
+  setUserName(id, name) { return this.one('UPDATE users SET name = $1 WHERE id = $2 RETURNING *', [String(name).trim().slice(0, 40), id]); }
+  // Renames you everywhere you're a member, carrying your votes, notes, reviews and order along.
+  async renameUser(user, name) {
+    const clean = String(name).trim().slice(0, 40);
+    if (!user.name) return this.setUserName(user.id, clean);
+    if (clean === user.name) return user;
+    const clash = await this.one(`SELECT b.name FROM members m JOIN members o ON o.board_id = m.board_id AND o.name = $2
+      JOIN boards b ON b.id = m.board_id WHERE m.user_id = $1 LIMIT 1`, [user.id, clean]);
+    if (clash) { const e = new Error(`Someone on “${clash.name}” already uses the name ${clean}.`); e.status = 409; throw e; }
+    const old = user.name;
+    const boards = `(SELECT board_id FROM members WHERE user_id = $3)`;
+    const inBoards = `listing_id IN (SELECT id FROM listings WHERE board_id IN ${boards})`;
+    await this.db.transaction(async (tx) => {
+      for (const sql of [
+        `UPDATE votes SET "user" = $1 WHERE "user" = $2 AND ${inBoards}`,
+        `UPDATE comments SET "user" = $1 WHERE "user" = $2 AND ${inBoards}`,
+        `UPDATE reviews SET "user" = $1 WHERE "user" = $2 AND ${inBoards}`,
+        `UPDATE photos SET "user" = $1 WHERE "user" = $2 AND ${inBoards}`,
+        `UPDATE rankings SET "user" = $1 WHERE "user" = $2 AND board_id IN ${boards}`,
+        `UPDATE listings SET added_by = $1 WHERE added_by = $2 AND board_id IN ${boards}`,
+        `UPDATE listings SET approved_by = $1 WHERE approved_by = $2 AND board_id IN ${boards}`,
+        `UPDATE boards SET docs = (docs - $2::text) || jsonb_build_object($1::text, docs -> $2::text) WHERE docs ? $2::text AND id IN ${boards}`,
+        `UPDATE members SET name = $1 WHERE user_id = $3 AND name = $2`,
+      ]) await tx.query(sql, [clean, old, user.id]);
+    });
+    return this.setUserName(user.id, clean);
+  }
+  boardsForUser(id) {
+    return this.q(`SELECT b.id, b.name, m.role FROM members m JOIN boards b ON b.id = m.board_id
+      WHERE m.user_id = $1 ORDER BY b.created_at DESC`, [id]);
+  }
+
+  // ----- board roles -----
+  memberRows(boardId) { return this.q('SELECT name, role, user_id FROM members WHERE board_id = $1 ORDER BY joined_at', [boardId]); }
+  async hasOwner(boardId) { return !!(await this.one(`SELECT 1 FROM members WHERE board_id = $1 AND role = 'owner'`, [boardId])); }
+  memberForUser(boardId, userId) { return this.one('SELECT * FROM members WHERE board_id = $1 AND user_id = $2', [boardId, userId]); }
+  // Adds a signed-in person to a board (or links their old name-only row). Throws on a name clash.
+  async joinAs(boardId, user, role = 'editor') {
+    const mine = await this.memberForUser(boardId, user.id);
+    if (mine) return mine;
+    const byName = await this.one('SELECT * FROM members WHERE board_id = $1 AND name = $2', [boardId, user.name]);
+    if (byName && byName.user_id) { const e = new Error(`Someone on this board already uses the name ${user.name}.`); e.status = 409; throw e; }
+    if (byName) return this.one('UPDATE members SET user_id = $3, role = $4 WHERE board_id = $1 AND name = $2 RETURNING *', [boardId, user.name, user.id, role]);
+    return this.one('INSERT INTO members (board_id, name, user_id, role) VALUES ($1, $2, $3, $4) RETURNING *', [boardId, user.name, user.id, role]);
+  }
+  async setRole(boardId, name, role) {
+    if (role === 'owner') await this.q(`UPDATE members SET role = 'editor' WHERE board_id = $1 AND role = 'owner'`, [boardId]);
+    return this.one('UPDATE members SET role = $3 WHERE board_id = $1 AND name = $2 RETURNING *', [boardId, name, role]);
+  }
+  async inviteToken(boardId, { reset = false } = {}) {
+    const b = await this.getBoardRow(boardId);
+    if (b.invite_token && !reset) return b.invite_token;
+    const t = newId(16);
+    await this.q('UPDATE boards SET invite_token = $1 WHERE id = $2', [t, boardId]);
+    return t;
+  }
+
   leaveBoard(id, name) {
     return this.q('DELETE FROM members WHERE board_id = $1 AND name = $2', [id, name]);
   }
