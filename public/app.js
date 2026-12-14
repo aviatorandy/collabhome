@@ -937,7 +937,9 @@ function showCriteria() {
     const threshold = c.kind === 'num' && cfg.must
       ? h('input', { type: 'number', step: 'any', class: 'thresh', placeholder: c.must, value: cfg.value ?? '', oninput: (e) => { cfg.value = e.target.value === '' ? null : Number(e.target.value); } })
       : null;
-    const hint = cfg.must ? h('span', { class: 'muted small' }, c.kind === 'num' ? 'Rules out places past this' : 'Rules out places without it') : null;
+    const hint = !cfg.must ? null : c.kind === 'num'
+      ? h('div', { class: 'crit-hint muted small' }, `${c.must}. Places ${c.dir > 0 ? 'below' : 'above'} it are ruled out.`)
+      : h('span', { class: 'muted small' }, 'Rules out places without it');
     return h('div', { class: 'crit' + (cfg.weight || cfg.must ? ' active' : '') }, h('div', { class: 'crit-name' }, c.label), seg, must, threshold, hint);
   }));
   draw();

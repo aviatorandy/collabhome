@@ -433,3 +433,4 @@ main { max-width: 980px; margin: 0 auto; padding: 8px 18px 60px; }
 @media (max-width: 640px) { .bm-steps { grid-template-columns: 1fr; } }
 .new-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #ff3b8d; margin-right: 8px; vertical-align: 3px; box-shadow: 0 0 0 3px #ffe0ee; }
 .new-what { font-size: 12px; font-weight: 600; color: #d61f6f; margin-top: 2px; }
+.crit-hint { grid-column: 2 / -1; margin-top: -4px; }
