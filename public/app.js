@@ -49,10 +49,11 @@ function rememberBoard(board) {
 }
 
 async function api(method, path, body) {
+  const raw = body instanceof Blob;
   const res = await fetch(path, {
     method,
-    headers: { 'content-type': 'application/json', 'x-user': encodeURIComponent(me.name) },
-    body: body ? JSON.stringify({ user: me.name, ...body }) : undefined,
+    headers: { 'content-type': raw ? body.type : 'application/json', 'x-user': encodeURIComponent(me.name) },
+    body: raw ? body : body ? JSON.stringify({ user: me.name, ...body }) : undefined,
   });
   // Show your own changes right away instead of waiting for the next poll.
   if (method !== 'GET' && state.boardId && res.ok) { clearTimeout(api.t); api.t = setTimeout(() => refresh().catch(() => {}), 60); }
@@ -108,7 +109,7 @@ function askName() {
 async function ensureName() { return me.name || askName(); }
 
 // ---------- app state ----------
-const state = { boardId: null, board: null, listings: [], rankings: {}, members: [], tab: localStorage.getItem('ch:tab') || 'rank', sort: 'best', tableSort: null, openId: null, version: null };
+const state = { boardId: null, board: null, listings: [], rankings: {}, members: [], tab: ['board', 'table'].includes(localStorage.getItem('ch:tab')) ? 'rank' : localStorage.getItem('ch:tab') || 'rank', sort: 'best', openId: null, version: null };
 
 function route() {
   const m = location.pathname.match(/^\/b\/([a-z0-9]+)/);
@@ -220,8 +221,6 @@ function render() {
 
   const tabs = [
     ['rank', '☰ List'],
-    ['board', '▦ Board'],
-    ['table', '⊞ Table'],
     ['mine', 'My order'],
     ['review', 'Needs review', pending().length],
     ['archived', 'Archived', null],
@@ -266,8 +265,6 @@ function renderTab() {
       h('p', { style: 'margin-top:0' }, h('b', {}, 'No places yet. '), 'Click ', h('b', {}, '+ Add place'), ' and paste a StreetEasy, Apartments.com or Zillow link.'),
       h('p', { style: 'margin-bottom:0' }, 'Invite your roommates or partner with ', h('b', {}, '🔗 Invite'), '. Everyone votes and drags their own order; set 🎯 Criteria to score places automatically.'));
   }
-  if (state.tab === 'table') return renderTable();
-  if (state.tab === 'board') return renderKanban();
   if (state.tab === 'mine') {
     const { ranked, unranked } = myOrder();
     const byId = new Map(approved().map((l) => [l.id, l]));
@@ -370,7 +367,6 @@ function factsLine(l) {
 
 function card(l, { rank, info, draggable, isNew, pending: isPending }) {
   const avgRating = l.reviews.length ? l.reviews.reduce((s, r) => s + r.rating, 0) / l.reviews.length : null;
-  const img = coverOf(l);
   const el = h('div', {
     class: 'card' + (isPending ? ' pending' : ''), 'data-id': l.id, draggable: draggable ? 'true' : null,
     onclick: () => (isPending ? openReview(l.id) : openDetail(l.id)),
@@ -379,7 +375,7 @@ function card(l, { rank, info, draggable, isNew, pending: isPending }) {
       draggable ? h('div', { class: 'handle', title: 'Drag to reorder' }, '⋮⋮') : null,
       rank ? `#${rank}` : isPending ? '📝' : '',
       info ? h('span', { class: 'sub', title: 'Overall score' }, `${info.score}`) : null),
-    img ? h('img', { class: 'thumb', src: img, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer', onerror: (e) => e.target.replaceWith(h('div', { class: 'thumb' }, '🏢')) }) : h('div', { class: 'thumb' }, '🏢'),
+    thumbCycler(l),
     h('div', {},
       h('h3', {}, l.title || l.address || 'Untitled place', l.unit && !(l.title || '').includes(l.unit) ? ` #${l.unit}` : ''),
       h('div', { class: 'muted small' }, [l.neighborhood, l.address && l.address !== l.title ? l.address : null].filter(Boolean).join(' · ')),
@@ -458,7 +454,7 @@ function enableDrag(list) {
 const FIELD_TYPES = [['text', 'Text'], ['number', 'Number'], ['yesno', 'Yes / No'], ['link', 'Link'], ['date', 'Date']];
 const boardFields = () => state.board.fields || [];
 
-function showFieldEditor(field = null) {
+function showFieldEditor(field = null, after = null) {
   const label = h('input', { value: field?.label || '', placeholder: 'e.g. Commute (min), Laundry, Broker contact', maxlength: 40 });
   const type = h('select', {}, FIELD_TYPES.map(([v, t]) => h('option', { value: v, selected: (field?.type || 'text') === v }, t)));
   const save = async () => {
@@ -468,20 +464,22 @@ function showFieldEditor(field = null) {
     if (!field) list.push({ id: Math.random().toString(36).slice(2, 8), label: v, type: type.value });
     await api('PATCH', `/api/boards/${state.boardId}`, { fields: list });
     closeModal();
-    toast(field ? 'Column updated' : `Added “${v}” to every place`);
+    toast(field ? 'Field updated' : `Added “${v}” to every place`);
+    if (after) { await refresh(); after(); }
   };
   label.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
   showModal([
-    h('h2', {}, field ? 'Edit column' : 'Add a column'),
-    h('p', { class: 'muted small' }, 'Columns are shared by everyone and appear on every place. Fill them in from the table or a place’s details.'),
+    h('h2', {}, field ? 'Edit field' : 'Add a field to every place'),
+    h('p', { class: 'muted small' }, 'Shared fields show on every place for everyone, e.g. commute time or laundry. Fill them in under ✎ Edit details.'),
     h('div', { class: 'grid2' }, h('label', {}, 'Name', label), h('label', {}, 'Type', type)),
     h('div', { class: 'row', style: 'margin-top:14px' },
       field ? h('button', { class: 'ghost danger', onclick: async () => {
-        if (!confirm(`Delete the “${field.label}” column and its values?`)) return;
+        if (!confirm(`Delete the “${field.label}” field and its values on every place?`)) return;
         await api('PATCH', `/api/boards/${state.boardId}`, { fields: boardFields().filter((f) => f.id !== field.id) });
         closeModal();
-      } }, 'Delete column') : null,
-      h('span', { class: 'spacer' }), h('button', { onclick: closeModal }, 'Cancel'), h('button', { class: 'primary', onclick: save }, field ? 'Save' : 'Add column')),
+        if (after) { await refresh(); after(); }
+      } }, 'Delete field') : null,
+      h('span', { class: 'spacer' }), h('button', { onclick: closeModal }, 'Cancel'), h('button', { class: 'primary', onclick: save }, field ? 'Save' : 'Add field')),
   ]);
 }
 
@@ -493,157 +491,6 @@ function fmtExtra(f, v) {
   return String(v);
 }
 
-// An input for one value; calls done(value) on commit, cancel() on Escape.
-function editorFor(type, value, done, cancel, options) {
-  let el;
-  if (type === 'select' || type === 'yesno' || type === 'fee') {
-    const opts = options || (type === 'fee' ? [['', 'Unknown'], ['true', 'No fee'], ['false', 'Has fee']] : [['', '—'], ['true', 'Yes'], ['false', 'No']]);
-    el = h('select', {}, opts.map(([v, t]) => h('option', { value: v, selected: String(value ?? '') === v }, t)));
-    el.onchange = () => done(el.value);
-  } else {
-    el = h('input', {
-      type: type === 'number' ? 'number' : type === 'date' ? 'date' : type === 'datetime' ? 'datetime-local' : 'text',
-      step: type === 'number' ? 'any' : null, value: value ?? '',
-    });
-    el.onkeydown = (e) => { if (e.key === 'Enter') el.blur(); if (e.key === 'Escape') { el.onblur = null; cancel(); } };
-  }
-  el.onblur = () => done(el.value);
-  return el;
-}
-
-// ---------- table (spreadsheet) view ----------
-const TABLE_COLS = [
-  { key: 'title', label: 'Place', type: 'text', w: 220 },
-  { key: 'stage', label: 'Status', type: 'select', options: STAGES, w: 140, show: (l) => stageLabel(l.stage) },
-  { key: 'votes', label: 'Votes', ro: true, w: 120, sort: (l) => l.votes.reduce((s, v) => s + v.value, 0) },
-  { key: 'price', label: 'Price', type: 'number', w: 90, show: (l) => fmtMoney(l.price) },
-  { key: 'beds', label: 'Beds', type: 'number', w: 60, show: (l) => (l.beds === 0 ? 'Studio' : fmtNum(l.beds)) },
-  { key: 'baths', label: 'Baths', type: 'number', w: 60 },
-  { key: 'sqft', label: 'Sq ft', type: 'number', w: 70, show: (l) => fmtNum(l.sqft) },
-  { key: 'ppsf', label: '$/ft²', ro: true, w: 70, sort: (l) => (l.price && l.sqft ? l.price / l.sqft : null), show: (l) => (l.price && l.sqft ? `$${(l.price / l.sqft).toFixed(2)}` : '') },
-  { key: 'neighborhood', label: 'Neighborhood', type: 'text', w: 140 },
-  { key: 'tour_at', label: 'Tour', type: 'datetime', w: 150, show: (l) => (l.tour_at ? fmtTour(l.tour_at) : ''), edit: (l) => toLocalInput(l.tour_at) },
-  { key: 'no_fee', label: 'Fee', type: 'fee', w: 80, show: (l) => (l.no_fee === true ? 'No fee' : l.no_fee === false ? 'Fee' : '') },
-  { key: 'available', label: 'Available', type: 'text', w: 100 },
-  { key: 'address', label: 'Address', type: 'text', w: 220 },
-];
-
-async function saveCell(l, col, raw) {
-  let body;
-  if (col.field) {
-    const f = col.field;
-    const v = raw === '' ? null : f.type === 'number' ? Number(raw) : f.type === 'yesno' ? raw === 'true' : raw;
-    if ((l.extra?.[f.id] ?? null) === v) return render();
-    body = { extra: { [f.id]: v } };
-  } else {
-    let v = raw === '' ? null : raw;
-    if (col.key === 'tour_at' && v) v = new Date(v).toISOString();
-    if (col.key === 'no_fee') v = raw === '' ? null : raw === 'true';
-    body = { [col.key]: v };
-    if (col.key === 'tour_at' && v && ['interested', 'tour_requested'].includes(l.stage)) body.stage = 'tour_scheduled';
-  }
-  await api('PATCH', `/api/listings/${l.id}`, body);
-}
-
-function renderTable() {
-  const custom = boardFields().map((f) => ({
-    key: `x_${f.id}`, label: f.label, field: f, type: f.type, w: 130,
-    show: (l) => fmtExtra(f, l.extra?.[f.id]), edit: (l) => (f.type === 'yesno' ? String(l.extra?.[f.id] ?? '') : l.extra?.[f.id] ?? ''),
-    sort: (l) => l.extra?.[f.id] ?? null,
-  }));
-  // Your own columns sit right after the basics so they're visible without scrolling.
-  const at = TABLE_COLS.findIndex((c) => c.key === 'sqft') + 1;
-  const cols = [...TABLE_COLS.slice(0, at), ...custom, ...TABLE_COLS.slice(at)];
-  let rows = ranked().map((r) => r.l);
-  const ts = state.tableSort;
-  if (ts) {
-    const col = cols.find((c) => c.key === ts.key);
-    const val = col?.sort || ((l) => l[ts.key]);
-    rows = [...rows].sort((a, b) => {
-      const x = val(a); const y = val(b);
-      if (x == null && y == null) return 0;
-      if (x == null) return 1;
-      if (y == null) return -1;
-      return (x > y ? 1 : x < y ? -1 : 0) * ts.dir;
-    });
-  }
-  const sortBy = (key) => { state.tableSort = ts?.key === key ? (ts.dir === 1 ? { key, dir: -1 } : null) : { key, dir: 1 }; render(); };
-  const head = h('tr', {},
-    h('th', { class: 'sticky-col', style: 'width:56px' }, ''),
-    cols.map((c) => h('th', { style: `min-width:${c.w}px`, onclick: () => sortBy(c.key), title: c.field ? 'Click to sort · ✎ to edit column' : 'Click to sort' },
-      c.label, ts?.key === c.key ? (ts.dir === 1 ? ' ▲' : ' ▼') : '',
-      c.field ? h('button', { class: 'th-edit', title: 'Edit column', onclick: (e) => { e.stopPropagation(); showFieldEditor(c.field); } }, '✎') : null)),
-    h('th', { class: 'add-col' }, h('button', { class: 'small', onclick: () => showFieldEditor() }, '+ Column')));
-  const cell = (l, c) => {
-    const td = h('td', { class: c.ro ? 'ro' : 'editable' });
-    const draw = () => {
-      if (c.key === 'votes') return td.replaceChildren(voteButtons(l));
-      const text = c.show ? c.show(l) : l[c.key] ?? '';
-      td.replaceChildren(c.key === 'title' ? h('b', {}, text || l.address || 'Untitled') : text);
-    };
-    draw();
-    if (!c.ro) td.onclick = () => {
-      if (td.querySelector('input,select')) return;
-      const value = c.edit ? c.edit(l) : c.key === 'no_fee' ? String(l.no_fee ?? '') : l[c.key];
-      const options = c.options?.map(([v, t]) => [v, t]);
-      const ed = editorFor(c.type, value, (v) => { saveCell(l, c, v); }, draw, options);
-      td.replaceChildren(ed);
-      ed.focus();
-      if (ed.type === 'text') ed.select();
-    };
-    return td;
-  };
-  const body = rows.map((l) => h('tr', {},
-    h('td', { class: 'sticky-col' }, h('button', { class: 'row-open', title: 'Open details', onclick: () => openDetail(l.id) },
-      coverOf(l) ? h('img', { src: coverOf(l), referrerpolicy: 'no-referrer' }) : '🏢')),
-    cols.map((c) => cell(l, c)),
-    h('td', {})));
-  return h('div', {},
-    h('p', { class: 'muted small', style: 'margin-top:0' }, 'Click any cell to edit · click a header to sort · ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); showFieldEditor(); } }, 'add your own column'), '. Changes save instantly for everyone.'),
-    rows.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'sheet' }, h('thead', {}, head), h('tbody', {}, body)))
-      : h('div', { class: 'hint' }, 'No places yet. Click + Add place.'));
-}
-
-// ---------- board (kanban) view ----------
-function renderKanban() {
-  const order = new Map(ranked().map((r, i) => [r.l.id, i]));
-  const cols = STAGES.map(([key, label]) => {
-    const items = approved().filter((l) => (l.stage || 'interested') === key).sort((a, b) => order.get(a.id) - order.get(b.id));
-    const col = h('div', { class: 'kcol', 'data-stage': key },
-      h('div', { class: 'khead' }, label, h('span', { class: 'kcount' }, items.length)),
-      items.map((l) => {
-        const ups = l.votes.filter((v) => v.value > 0).length;
-        const mehs = l.votes.filter((v) => v.value === 0).length;
-        const downs = l.votes.filter((v) => v.value < 0).length;
-        return h('div', { class: 'kcard', draggable: 'true', 'data-id': l.id, onclick: () => openDetail(l.id) },
-          coverOf(l) ? h('img', { src: coverOf(l), referrerpolicy: 'no-referrer', loading: 'lazy', onerror: (e) => e.target.remove() }) : null,
-          h('div', { class: 'kbody' },
-            h('b', {}, l.title || l.address || 'Untitled'),
-            h('div', { class: 'small' }, [l.price ? fmtMoney(l.price) : null, bedsLabel(l.beds), l.neighborhood].filter(Boolean).join(' · ')),
-            l.tour_at ? h('div', { class: 'small ktour' }, `🗓 ${fmtTour(l.tour_at)}`) : null,
-            h('div', { class: 'small muted' }, `👍 ${ups}  😐 ${mehs}  👎 ${downs}`, l.photos.length ? `  📷 ${l.photos.length}` : '', l.comments.length ? `  💬 ${l.comments.length}` : '')));
-      }));
-    col.addEventListener('dragover', (e) => { e.preventDefault(); col.classList.add('over'); });
-    col.addEventListener('dragleave', (e) => { if (!col.contains(e.relatedTarget)) col.classList.remove('over'); });
-    col.addEventListener('drop', async (e) => {
-      e.preventDefault();
-      col.classList.remove('over');
-      const id = Number(e.dataTransfer.getData('text/plain'));
-      const l = state.listings.find((x) => x.id === id);
-      if (!l || l.stage === key) return;
-      l.stage = key; // optimistic
-      render();
-      await api('PATCH', `/api/listings/${id}`, { stage: key });
-      if (key === 'tour_scheduled' && !l.tour_at) { toast('Pick a tour time'); openDetail(id); }
-    });
-    return col;
-  });
-  const wrap = h('div', { class: 'kanban' }, cols);
-  wrap.addEventListener('dragstart', (e) => { const c = e.target.closest('.kcard'); if (c) e.dataTransfer.setData('text/plain', c.dataset.id); });
-  return h('div', {}, h('p', { class: 'muted small', style: 'margin-top:0' }, 'Drag cards between columns to update status. Click a card for photos, notes and tour details.'), wrap);
-}
-
-// ---------- criteria ----------
 const WEIGHTS = [[0, 'Off'], [1, 'Nice'], [2, 'Important'], [3, 'Top priority']];
 
 function showCriteria() {
@@ -755,9 +602,9 @@ const isLink = (v) => /^https?:\/\//i.test(v) || /^(www\.)?[\w-]+(\.[\w-]+)+\/\S
 const imageFiles = (list) => [...(list || [])].filter((f) => f.type?.startsWith('image/'));
 
 // Shrink to <=1600px JPEG in the browser so uploads stay small and fast.
-async function shrink(file) {
+async function shrink(file, max = 1600) {
   const bmp = await createImageBitmap(file);
-  const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const scale = Math.min(1, max / Math.max(bmp.width, bmp.height));
   const c = document.createElement('canvas');
   c.width = Math.round(bmp.width * scale);
   c.height = Math.round(bmp.height * scale);
@@ -799,6 +646,28 @@ function dropTarget(el, onFiles) {
 }
 
 function coverOf(l) { return safeUrl(l.image) || l.photos?.[0]?.src || null; }
+function photoList(l) { return [...new Set([safeUrl(l.image), ...(l.photos || []).map((p) => p.src)].filter(Boolean))]; }
+
+// Card thumbnail with ‹ › to flip through a place's photos without opening it.
+const thumbIdx = new Map();
+function thumbCycler(l) {
+  const srcs = photoList(l);
+  if (!srcs.length) return h('div', { class: 'thumb' }, '🏢');
+  let i = Math.min(thumbIdx.get(l.id) || 0, srcs.length - 1);
+  const img = h('img', { src: srcs[i], alt: '', loading: 'lazy', referrerpolicy: 'no-referrer', onerror: (e) => { e.target.style.visibility = 'hidden'; } });
+  const count = h('span', { class: 'tcount' });
+  const show = () => { img.style.visibility = ''; img.src = srcs[i]; count.textContent = `${i + 1}/${srcs.length}`; thumbIdx.set(l.id, i); };
+  const step = (e, d) => { e.stopPropagation(); i = (i + d + srcs.length) % srcs.length; show(); };
+  const wrap = h('div', { class: 'thumb cycler', title: 'Click to open · arrows to flip photos' }, img);
+  if (srcs.length > 1) {
+    wrap.append(
+      h('button', { class: 'tnav prev', title: 'Previous photo', onclick: (e) => step(e, -1) }, '‹'),
+      h('button', { class: 'tnav next', title: 'Next photo', onclick: (e) => step(e, 1) }, '›'),
+      count);
+    show();
+  }
+  return wrap;
+}
 
 function photoSection(l) {
   const addFiles = async (files) => {
@@ -875,7 +744,7 @@ function showAdd(prefill = '') {
   };
   const update = () => {
     const r = read();
-    go.textContent = { text: 'Autofill from pasted page', link: 'Autofill from link', address: 'Add by address', photos: 'Add with photos', empty: 'Add' }[r.kind];
+    go.textContent = { text: 'Autofill from pasted page', link: 'Autofill from link', address: 'Add by address', photos: photos.length > 1 ? 'Read first screenshot' : 'Read screenshot', empty: 'Add' }[r.kind];
   };
   const finish = async (listing, review) => {
     if (photos.length) { status.replaceChildren(h('p', { class: 'muted small' }, `Uploading ${photos.length} photo(s)…`)); await uploadPhotos(listing.id, photos); }
@@ -893,12 +762,27 @@ function showAdd(prefill = '') {
       status.replaceChildren(blockedHelp(e, body.url, box, photos));
     }
   };
+  // Images alone: the first is read as a listing screenshot and kept as its photo.
+  const fromScreenshot = async () => {
+    go.disabled = true;
+    status.replaceChildren(h('p', { class: 'muted small' }, 'Reading the screenshot…'));
+    try {
+      const blob = await shrink(photos[0], 2000);
+      const listing = await api('POST', `/api/boards/${state.boardId}/screenshot`, blob);
+      photos = photos.slice(1);
+      await finish(listing, true);
+    } catch (e) {
+      go.disabled = false;
+      status.replaceChildren(h('div', { class: 'note', style: 'margin-top:12px' }, h('b', {}, e.message)));
+    }
+  };
   go.onclick = async () => {
     await ensureName();
     const r = read();
     if (r.kind === 'empty') return box.focus();
     if (r.kind === 'text') return importWith({ pasted: r.text, url: r.url || undefined });
     if (r.kind === 'link') return importWith({ url: r.url });
+    if (r.kind === 'photos') return fromScreenshot();
     closeModal();
     manualAdd(r.kind === 'address' ? { address: r.address, title: r.address.split(',')[0] } : {}, photos);
   };
@@ -956,7 +840,9 @@ const FIELD_DEFS = [
   ['description', 'Description', 'textarea', 'full'],
 ];
 
-function listingForm(l = {}, { highlight = [] } = {}) {
+function listingForm(l = {}, { highlight = [], save = null, reopen = null } = {}) {
+  // Adding a shared field opens another dialog: save this form first, then come back.
+  const editField = async (f) => { if (save) await save(el.read()); showFieldEditor(f, reopen); };
   const inputs = {};
   const auto = new Set(highlight);
   const fields = FIELD_DEFS.map(([key, label, type, span]) => {
@@ -999,10 +885,11 @@ function listingForm(l = {}, { highlight = [] } = {}) {
       ? h('select', {}, [['', '—'], ['true', 'Yes'], ['false', 'No']].map(([o, t]) => h('option', { value: o, selected: String(v ?? '') === o }, t)))
       : h('input', { type: f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : f.type === 'link' ? 'url' : 'text', step: f.type === 'number' ? 'any' : null, value: v ?? '' });
     extraInputs[f.id] = [f, input];
-    return h('label', {}, f.label, input);
+    return h('label', {}, f.label, reopen ? h('a', { href: '#', class: 'small muted', title: 'Rename or delete this field', style: 'margin-left:6px', onclick: (e) => { e.preventDefault(); editField(f); } }, '✎') : null, input);
   });
   const el = h('div', {},
     h('div', { class: 'grid2' }, fields, extraEls),
+    reopen ? h('a', { href: '#', class: 'small', style: 'display:inline-block;margin-top:8px', onclick: (e) => { e.preventDefault(); editField(null); } }, '+ Add a field to every place (commute, laundry…)') : null,
     h('label', { style: 'margin-top:10px' }, 'Amenities', auto.has('amenities') ? h('span', { class: 'auto-tag' }, 'AUTO') : null),
     amenBox,
     h('label', { style: 'margin-top:12px' }, 'Extra info'),
@@ -1046,7 +933,7 @@ function manualAdd(prefill = {}, photos = []) {
 function openReview(id) {
   const l = state.listings.find((x) => x.id === id);
   if (!l) return;
-  const form = listingForm(l, { highlight: l.autofilled });
+  const form = listingForm(l, { highlight: l.autofilled, save: (d) => api('PATCH', `/api/listings/${id}`, d), reopen: () => openReview(id) });
   const approve = h('button', { class: 'primary' }, '✓ Approve & add to board');
   approve.onclick = async () => {
     approve.disabled = true;
@@ -1073,11 +960,11 @@ function openReview(id) {
 }
 
 // ---------- detail drawer ----------
-function openDetail(id) {
+function openDetail(id, { edit = false } = {}) {
   state.openId = id;
   const box = showModal(h('div'), { drawer: true, onClose: () => { state.openId = null; } });
   openModal.listingId = id;
-  let editing = false;
+  let editing = edit;
   const draw = (l) => {
     if (!l) return closeModal();
     box.replaceChildren(...[
@@ -1086,7 +973,7 @@ function openDetail(id) {
       h('div', { class: 'body' }, editing ? editView(l) : detailBody(l))].filter(Boolean));
   };
   const editView = (l) => {
-    const form = listingForm(l);
+    const form = listingForm(l, { save: (d) => api('PATCH', `/api/listings/${l.id}`, d), reopen: () => openDetail(l.id, { edit: true }) });
     return h('div', {}, h('h2', {}, 'Edit details'), form,
       h('div', { class: 'row', style: 'margin-top:14px;justify-content:flex-end' },
         h('button', { onclick: () => { editing = false; draw(l); } }, 'Cancel'),

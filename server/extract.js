@@ -19,7 +19,7 @@ const SOURCES = [
   [/facebook\.com$/, 'Facebook'],
 ];
 
-const AMENITIES = [
+export const AMENITIES = [
   ['In-unit laundry', /\b(washer\s*\/\s*dryer|w\/d)\s*(in[\s-]unit)?\b|in[\s-]unit (laundry|washer)/i],
   ['Laundry in building', /laundry (in|on-site|room|in building)|on-site laundry|shared laundry/i],
   ['Dishwasher', /\bdishwasher\b/i],
