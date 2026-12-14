@@ -201,7 +201,12 @@ function fromTitle(title, source) {
   // "1094 Madison St Unit 1094 Madison Street" repeats the address as a fake unit.
   t = t.replace(/^(\d+)\s+(\S+)(.*?)\s+unit\s+\1\s+\2\b[^,]*/i, '$1 $2$3');
   const se = t.match(/^(.*?)\s+in\s+([^,]+),\s*([A-Za-z .]+)$/);
-  if (se) {
+  // RentHop: "Studio at Main Street for $2,705 by Asen Grigorov, LIC Rental Expert"
+  const rh = t.match(/^(?:studio|\d+(?:\.\d)?\s*(?:bed(?:room)?s?|br)|room)\b.*?\s+at\s+(.+?)\s+for\s+\$[\d,]+/i);
+  if (rh) {
+    out.title = rh[1].trim();
+    out.street = out.title;
+  } else if (se) {
     out.title = se[1].trim();
     out.neighborhood = `${se[2].trim()}, ${se[3].trim()}`;
   } else {
@@ -221,7 +226,8 @@ const STATE = '(?:A[LKZR]|C[AOT]|D[EC]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[C
 
 // "240 E 55th St, Brooklyn, NY 11203" from free text.
 export function addressFromText(text) {
-  const re = new RegExp(`\\b(\\d{1,6}[A-Za-z]?(?:-\\d+)?\\s+(?:[NSEW]\\.?\\s+)?[A-Za-z0-9.' -]{1,40}?\\s${STREET}\\b\\.?)(?:\\s*(?:#|apt\\.?|unit)\\s*[\\w-]+)?(,\\s*[A-Za-z .'-]{2,30},?\\s*${STATE}(?:\\s+\\d{5})?)?`, 'i');
+  // [ \t] not \s: "1 of 20\n\nMain Street" (a photo counter) is not "20 Main Street".
+  const re = new RegExp(`\\b(\\d{1,6}[A-Za-z]?(?:-\\d+)?[ \\t]+(?:[NSEW]\\.?[ \\t]+)?[A-Za-z0-9.' -]{1,40}?[ \\t]${STREET}\\b\\.?)(?:\\s*(?:#|apt\\.?|unit)\\s*[\\w-]+)?(,\\s*[A-Za-z .'-]{2,30},?\\s*${STATE}(?:\\s+\\d{5})?)?`, 'i');
   const m = String(text || '').slice(0, 5000).match(re);
   return m ? (m[1] + (m[2] || '')).replace(/\s+/g, ' ').trim() : null;
 }
@@ -280,7 +286,10 @@ export function printedPage(text) {
 const LINE_TOKEN = /^(?:[A-Z]|[1-7]|SIR|PATH|LIRR)$/;
 export function transitFrom(text) {
   const t = String(text || '');
-  const head = t.search(/\b(?:transportation|nearby (?:transit|stations?|subways?)|transit \/ subway|subway stations?|public transit|transit)\b/i);
+  const HEAD = '(?:transportation|nearby (?:transit|stations?|subways?)|transit \\/ subway|subway stations?|public transit|transit)';
+  // Prefer a heading on its own line over the word inside a description.
+  const own = t.match(new RegExp(`(?:^|\\n)[ \\t]*${HEAD}[ \\t]*(?:\\n|$)`, 'i'));
+  const head = own ? own.index : t.search(new RegExp(`\\b${HEAD}\\b`, 'i'));
   if (head < 0) return {};
   let win = t.slice(head, head + 2500);
   const stop = win.slice(20).search(/\b(?:commuter rail|airports?|shopping centers?|parks and recreation|points of interest|military bases?|colleges|schools)\b/i);
@@ -295,7 +304,14 @@ export function transitFrom(text) {
     const min = walk ? Number(walk[1] || walk[2]) : Math.max(1, Math.round(Number(mi[1]) * 20));
     if (!(min > 0 && min <= 60)) return;
     // Name: this line before the distance, or the nearest line above that has words.
-    let name = line.slice(0, (walk || mi).index).replace(/[\t|•·,-]+$/g, '').trim();
+    let name = line.slice(0, Math.min(...[walk, mi].filter(Boolean).map((m) => m.index))).replace(/\((?:under|about|~)?[^()]*$/i, '').replace(/[\t|•·,-]+$/g, '').trim();
+    // Buses aren't subway stops: RentHop puts the route name on the line above.
+    // Skip printed-page noise (page numbers, dates, URLs, the page title) between them.
+    let above = '';
+    for (let j = i - 1; j >= Math.max(0, i - 8) && !above; j--) {
+      if (!/^\d+\/\d+$|^https?:|^\d{1,2}\/\d{1,2}\/\d{2,4}\b|\s\|\s/.test(lines[j])) above = lines[j];
+    }
+    if (/\bbus\b/i.test(name) || /\bbus\b/i.test(above)) return;
     let lineNames = (name.match(/\(([A-Z0-9, /]+)\)/) || [])[1] || '';
     name = name.replace(/\([^)]*\)/g, '').trim();
     for (let j = i - 1; j >= Math.max(0, i - 3); j--) {
@@ -334,7 +350,14 @@ export function extractListing(parts) {
   const set = (k, ...vals) => { for (const v of vals) if (v != null && v !== '' && !(typeof v === 'number' && Number.isNaN(v))) { f[k] = v; return; } };
 
   set('title', cleanTitle(ld.title && !/^(apartment|rental|home)$/i.test(ld.title) ? ld.title : null), cleanTitle(titleBits.title));
-  set('address', ld.address, addressFromText(titleBits.full), addressFromText(pageTitle), addressFromText(metaDesc), addressFromText(body), url ? addressFromUrl(url) : null);
+  // Street from the title, then its locality line on the page: "Main Street\nRoosevelt Island, Manhattan, 10044"
+  const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const loc = titleBits.street && body.match(new RegExp(`${esc(titleBits.street)}[ \\t]*\\n\\s*([A-Z][A-Za-z .'-]+(?:,\\s*[A-Z][A-Za-z .'-]+)*,\\s*(?:${STATE}\\s+)?\\d{5})`));
+  if (loc) {
+    const placeBits = loc[1].split(/,\s*/).filter((x) => !/^\d{5}$/.test(x));
+    if (placeBits.length >= 2) titleBits.neighborhood ||= placeBits.slice(0, 2).join(', ');
+  }
+  set('address', ld.address, addressFromText(titleBits.full), loc ? `${titleBits.street}, ${loc[1]}` : null, addressFromText(pageTitle), addressFromText(metaDesc), addressFromText(body), url ? addressFromUrl(url) : null);
   set('unit', titleBits.unit);
   // Apartments.com breadcrumb: "New York / Kings County / Brooklyn / Bushwick"
   const crumb = body.match(/\bNew York\s*\/\s*[\w .]+County\s*\/\s*([A-Z][A-Za-z .]*[A-Za-z])\s*\/\s*([A-Z][A-Za-z .'-]*[A-Za-z])/);

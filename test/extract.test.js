@@ -171,3 +171,32 @@ test('nearest subway from the listing transit section', () => {
   assert.equal(fields.transit, 'L · Morgan Avenue');
   assert.equal(fields.transit_min, 4);
 });
+
+test('RentHop: street-only address, photo counter, bus stops are not subway', () => {
+  const text = `New York › Manhattan › Roosevelt Island › Main Street
+1 of 20
+
+Main Street
+Roosevelt Island, Manhattan, 10044
+$2,705 No Fee
+Studio 1 Bath 525 Sqft
+
+PUBLIC TRANSIT
+Red Bus Octagon Express
+888 Main Street (The Octagon) (Under 500 ft - 3 min walk)
+Roosevelt Island Operating Corporation
+Red Bus
+2/6
+12/14/26, 2:55 PM
+Studio at Main Street for $2,705 by Asen Grigorov | RentHop
+40 River Road East (0.26 mi - 6 min walk)
+Roosevelt Island Operating Corporation`;
+  const { fields } = extractListing({ url: 'https://www.renthop.com/listings/main-street/506/61826678', title: 'Studio at Main Street for $2,705 by Asen Grigorov, LIC Rental Expert | RentHop', text });
+  assert.equal(fields.title, 'Main Street');
+  assert.equal(fields.address, 'Main Street, Roosevelt Island, Manhattan, 10044');
+  assert.equal(fields.neighborhood, 'Roosevelt Island, Manhattan');
+  assert.equal(fields.price, 2705);
+  assert.equal(fields.beds, 0);
+  assert.equal(fields.sqft, 525);
+  assert.equal(fields.transit, undefined);
+});
