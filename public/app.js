@@ -508,7 +508,6 @@ function editorFor(type, value, done, cancel, options) {
     el.onkeydown = (e) => { if (e.key === 'Enter') el.blur(); if (e.key === 'Escape') { el.onblur = null; cancel(); } };
   }
   el.onblur = () => done(el.value);
-  setTimeout(() => { el.focus(); el.select?.(); }, 0);
   return el;
 }
 
@@ -590,6 +589,7 @@ function renderTable() {
       const ed = editorFor(c.type, value, (v) => { saveCell(l, c, v); }, draw, options);
       td.replaceChildren(ed);
       ed.focus();
+      if (ed.type === 'text') ed.select();
     };
     return td;
   };
