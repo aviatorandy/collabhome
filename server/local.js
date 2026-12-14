@@ -12,4 +12,4 @@ const app = createApp({ getStore: () => store });
 app.use(express.static(publicDir));
 app.get(['/', '/b/:boardId'], (_req, res) => res.sendFile(join(publicDir, 'index.html')));
 const port = Number(process.env.PORT || 3000);
-app.listen(port, () => console.log(`CollabHome running at http://localhost:${port}`));
+app.listen(port, () => console.log(`AptPilot running at http://localhost:${port}`));

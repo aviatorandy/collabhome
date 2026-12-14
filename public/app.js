@@ -1,4 +1,4 @@
-// CollabHome client: plain DOM, no build step.
+// AptPilot client: plain DOM, no build step.
 import { CRITERIA, KEY_AMENITIES, amenityState, setAmenities, rankListings, looksUnavailable, INCOME_X_DEFAULT, dayNum } from './score.js';
 
 // ---------- tiny helpers ----------
@@ -132,8 +132,9 @@ function renderHome() {
   name.addEventListener('keydown', (e) => { if (e.key === 'Enter') create(); });
   const recent = JSON.parse(localStorage.getItem('ch:boards') || '[]');
   $app().replaceChildren(h('div', { class: 'hero-home' },
-    h('h1', {}, 'COLLABHOME'),
-    h('p', { class: 'muted' }, 'Hunt for a place together. Paste a StreetEasy, Apartments.com or Zillow link, we autofill the details, someone approves them, and everyone ranks, votes, reviews and comments.'),
+    h('h1', {}, 'APTPILOT'),
+    h('p', { class: 'tagline' }, 'Your apartment search on autopilot.'),
+    h('p', { class: 'muted' }, 'Save listings from any site, let your must-haves sort them, and track every place from tour to keys. Solo or together.'),
     h('div', { class: 'row', style: 'margin:22px 0' }, name, h('button', { class: 'primary pill', onclick: create, style: 'white-space:nowrap' }, 'Start a board')),
     recent.length ? h('div', {}, h('h4', { class: 'muted' }, 'Your boards'),
       h('ul', {}, recent.map((b) => h('li', {}, h('a', { href: `/b/${b.id}` }, b.name))))) : null,
@@ -189,7 +190,7 @@ async function loadBoard(id) {
 async function refresh() {
   const data = await api('GET', `/api/boards/${state.boardId}`);
   Object.assign(state, { board: data.board, listings: data.listings, rankings: data.rankings, members: data.members, version: data.board.version });
-  document.title = `${data.board.name} · CollabHome`;
+  document.title = `${data.board.name} · AptPilot`;
   render();
 }
 
@@ -702,7 +703,7 @@ function showBookmarklet() {
     h('h2', {}, '1-click import from any listing site'),
     h('p', { class: 'muted small' }, 'StreetEasy, Zillow and Apartments.com often block servers from reading their pages. This button runs in your own browser instead, so it works even when pasting a link doesn’t.'),
     h('ol', { class: 'steps' },
-      h('li', {}, 'Drag this button to your bookmarks bar: ', h('a', { class: 'bookmarklet', href: bookmarkletCode(), onclick: (e) => { e.preventDefault(); toast('Drag it to your bookmarks bar instead of clicking'); } }, '＋ CollabHome')),
+      h('li', {}, 'Drag this button to your bookmarks bar: ', h('a', { class: 'bookmarklet', href: bookmarkletCode(), onclick: (e) => { e.preventDefault(); toast('Drag it to your bookmarks bar instead of clicking'); } }, '＋ AptPilot')),
       h('li', {}, 'Open any listing (StreetEasy, Apartments.com, Zillow, Craigslist…).'),
       h('li', {}, 'Click the bookmark. This board opens with the details filled in for you to approve.')),
     h('p', { class: 'muted small' }, 'The bookmark is tied to this board. It’s a one-time setup on a computer. On a phone, use “+ Add place” → 📄 Import a PDF (Share → Print → Save as PDF on the listing).'),

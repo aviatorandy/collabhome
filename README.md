@@ -1,6 +1,6 @@
-# CollabHome
+# AptPilot
 
-A shared board for apartment hunting with roommates or a partner.
+Your apartment search on autopilot. Save listings from any site, let your must-haves sort them, and track every place from tour to keys. Solo or with roommates or a partner.
 
 - **Share a link.** Anyone with it can view and contribute. They pick a name, no sign-up needed.
 - **Add places** by address (manual form) or by listing link (autofill).
