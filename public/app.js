@@ -930,13 +930,15 @@ function showCriteria() {
   const draw = () => rowsEl.replaceChildren(...CRITERIA.filter((c) => !ABOUT.has(c.key)).map((c) => {
     const cfg = (draft[c.key] ||= { weight: 0, must: false, value: null });
     const seg = h('div', { class: 'seg' }, WEIGHTS.map(([w, label]) => h('button', {
-      type: 'button', class: cfg.weight === w ? 'on' : '', onclick: () => { cfg.weight = w; draw(); },
+      // A must-have works on its own, so don't light up "Off" next to it.
+      type: 'button', class: cfg.weight === w && !(w === 0 && cfg.must) ? 'on' : '', onclick: () => { cfg.weight = w; draw(); },
     }, label)));
     const must = h('label', { class: 'must' }, h('input', { type: 'checkbox', checked: cfg.must, onchange: (e) => { cfg.must = e.target.checked; draw(); } }), ' Must-have');
     const threshold = c.kind === 'num' && cfg.must
       ? h('input', { type: 'number', step: 'any', class: 'thresh', placeholder: c.must, value: cfg.value ?? '', oninput: (e) => { cfg.value = e.target.value === '' ? null : Number(e.target.value); } })
       : null;
-    return h('div', { class: 'crit' + (cfg.weight || cfg.must ? ' active' : '') }, h('div', { class: 'crit-name' }, c.label), seg, must, threshold);
+    const hint = cfg.must ? h('span', { class: 'muted small' }, c.kind === 'num' ? 'Rules out places past this' : 'Rules out places without it') : null;
+    return h('div', { class: 'crit' + (cfg.weight || cfg.must ? ' active' : '') }, h('div', { class: 'crit-name' }, c.label), seg, must, threshold, hint);
   }));
   draw();
   const save = async () => {
@@ -950,7 +952,7 @@ function showCriteria() {
   };
   showModal([
     h('h2', {}, '🎯 What matters to us?'),
-    h('p', { class: 'muted small' }, 'Shared by everyone on the board. Weights score each place 0–100. Must-haves move places that fail them to Ruled out, with the reason (e.g. “No pets”). Unknown details count as neutral and get a “Check” tag, so set them on each place.'),
+    h('p', { class: 'muted small' }, 'Shared by everyone on the board. Must-have filters: places that fail move to Ruled out, with the reason (e.g. “No dogs”). Nice / Important / Top priority rank the rest. A must-have works without a rank. Unknown details get a “Check” tag, so set them on each place.'),
     h('div', { class: 'about-us' },
       h('h4', {}, 'About us'),
       h('div', { class: 'crit household' }, h('div', { class: 'crit-name' }, '👥 People in our household'), household,
