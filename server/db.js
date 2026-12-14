@@ -519,7 +519,7 @@ export class Store {
       rankings,
       listings: listings.map((l) => ({
         ...l, votes: v.get(l.id), comments: c.get(l.id), reviews: r.get(l.id),
-        photos: ph.get(l.id).map((p) => ({ id: p.id, user: p.user, src: p.url || `/api/photos/${p.id}` })),
+        photos: ph.get(l.id).map((p) => ({ id: p.id, user: p.user, created_at: p.created_at, src: p.url || `/api/photos/${p.id}` })),
       })),
     };
   }

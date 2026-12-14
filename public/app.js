@@ -375,6 +375,7 @@ async function loadBoard(id) {
     return;
   }
   rememberBoard(state.board);
+  markSeen(id);
   if (!isExample(state.board.name)) {
     if (!access().owned) await ensureName();
     else if (!access().role && sessionStorage.getItem(inviteKey()) && !account) await showSignIn({ why: 'You were invited to this board. Sign in to join.' });
@@ -400,6 +401,37 @@ async function refresh() {
   document.title = `${data.board.name} · AptPilot`;
   render();
 }
+
+// ---------- what's new since your last visit ----------
+// The last visit time lives on this device. Within one tab session we keep the
+// previous visit's time, so reloading doesn't wipe the dots.
+function markSeen(id) {
+  const k = `ch:seen:${id}`;
+  const prev = sessionStorage.getItem(k + ':before') ?? localStorage.getItem(k) ?? '';
+  sessionStorage.setItem(k + ':before', prev);
+  state.seenBefore = prev ? new Date(prev) : null;
+  const save = () => localStorage.setItem(k, new Date().toISOString());
+  save();
+  if (!markSeen.bound) { markSeen.bound = true; addEventListener('pagehide', () => state.boardId && localStorage.setItem(`ch:seen:${state.boardId}`, new Date().toISOString())); }
+}
+const openedKey = () => `ch:opened:${state.boardId}`;
+const opened = () => new Set(JSON.parse(sessionStorage.getItem(openedKey()) || '[]'));
+function markOpened(id) { const s = opened(); s.add(id); sessionStorage.setItem(openedKey(), JSON.stringify([...s])); }
+function whatsNew(l) {
+  const since = state.seenBefore;
+  if (!since || isExample(state.board?.name) || opened().has(l.id)) return [];
+  const fresh = (t, who) => t && new Date(t) > since && who !== me.name;
+  const out = [];
+  if (fresh(l.created_at, l.added_by)) out.push(`New place from ${l.added_by || 'someone'}`);
+  else if (fresh(l.stage_at, l.stage_by)) out.push(`${l.stage_by || 'Someone'} moved it to ${stageLabel(l.stage)}`);
+  const cs = (l.comments || []).filter((c) => fresh(c.created_at, c.user));
+  if (cs.length) out.push(`${[...new Set(cs.map((c) => c.user))].join(', ')} commented`);
+  const rs = (l.reviews || []).filter((r) => fresh(r.updated_at, r.user));
+  if (rs.length) out.push(`${[...new Set(rs.map((r) => r.user))].join(', ')} reviewed`);
+  if (!fresh(l.created_at, l.added_by) && (l.photos || []).some((p) => fresh(p.created_at, p.user))) out.push('New photo');
+  return out;
+}
+const newDot = (l) => { const n = whatsNew(l); return n.length ? h('span', { class: 'new-dot', title: n.join('\n') }) : null; };
 
 const approved = () => state.listings.filter((l) => l.status === 'approved');
 const pending = () => state.listings.filter((l) => l.status === 'pending');
@@ -758,7 +790,8 @@ function card(l, { rank, info, draggable, isNew, pending: isPending }) {
       info ? h('span', { class: 'sub', title: 'Overall score' }, `${info.score}`) : null),
     h('div', { class: 'thumbwrap' }, thumbCycler(l), isPending ? null : stageStamp(l)),
     h('div', {},
-      h('h3', {}, l.title || l.address || 'Untitled place', unitText(l)),
+      h('h3', {}, newDot(l), l.title || l.address || 'Untitled place', unitText(l)),
+      whatsNew(l).length ? h('div', { class: 'new-what' }, whatsNew(l).join(' · ')) : null,
       h('div', { class: 'sub' }, [l.neighborhood, l.title && l.address && !sameStreet(l.title, l.address) ? l.address : null].filter(Boolean).join(' · ')),
       factsLine(l),
       h('div', { class: 'meta' },
@@ -1515,6 +1548,7 @@ function openReview(id) {
 // ---------- detail drawer ----------
 function openDetail(id, { edit = false } = {}) {
   state.openId = id;
+  if (whatsNew(state.listings.find((x) => x.id === id) || {}).length) { markOpened(id); render(); }
   const box = showModal(h('div'), { drawer: true, onClose: () => { state.openId = null; } });
   openModal.listingId = id;
   let editing = edit;
