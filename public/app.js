@@ -1,5 +1,5 @@
 // CollabHome client: plain DOM, no build step.
-import { CRITERIA, KEY_AMENITIES, amenityState, setAmenities, rankListings } from './score.js';
+import { CRITERIA, KEY_AMENITIES, amenityState, setAmenities, rankListings, looksUnavailable } from './score.js';
 
 // ---------- tiny helpers ----------
 function h(tag, attrs = {}, ...kids) {
@@ -400,8 +400,10 @@ function factsLine(l) {
     l.price && l.sqft ? h('span', { class: 'muted small' }, ` · $${(l.price / l.sqft).toFixed(2)}/ft²`) : '');
 }
 
-const street = (s) => (s || '').split(',')[0].trim().toLowerCase();
-const sameStreet = (a, b) => !!a && !!b && (a === b || street(a) === street(b) || a.toLowerCase().includes(street(b)));
+const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const street = (s) => norm(String(s || '').split(',')[0]);
+const sameStreet = (a, b) => !!a && !!b && (norm(a).includes(street(b)) || norm(b).includes(street(a)));
+const unitText = (l) => { const u = String(l.unit || '').replace(/^#\s*/, '').trim(); return u && !norm(l.title).includes(norm(u)) ? ` #${u}` : ''; };
 
 function card(l, { rank, info, draggable, isNew, pending: isPending }) {
   const avgRating = l.reviews.length ? l.reviews.reduce((s, r) => s + r.rating, 0) / l.reviews.length : null;
@@ -415,7 +417,7 @@ function card(l, { rank, info, draggable, isNew, pending: isPending }) {
       info ? h('span', { class: 'sub', title: 'Overall score' }, `${info.score}`) : null),
     thumbCycler(l),
     h('div', {},
-      h('h3', {}, l.title || l.address || 'Untitled place', l.unit && !(l.title || '').includes(l.unit) ? ` #${l.unit}` : ''),
+      h('h3', {}, l.title || l.address || 'Untitled place', unitText(l)),
       h('div', { class: 'sub' }, [l.neighborhood, l.address && !sameStreet(l.title, l.address) ? l.address : null].filter(Boolean).join(' · ')),
       factsLine(l),
       h('div', { class: 'meta' },
@@ -1036,7 +1038,7 @@ function openDetail(id, { edit = false } = {}) {
       ...l.custom.map((c) => [c.key || 'Note', c.value]),
     ].filter(([, v]) => v);
     const layout = [bedsLabel(l.beds), l.baths != null ? `${fmtNum(l.baths)} ba` : null, l.sqft ? `${fmtNum(l.sqft)} ft²` : null].filter(Boolean).join(' • ');
-    const where = [l.neighborhood, l.address && !sameStreet(l.title, l.address) ? l.address : null, l.unit ? `Unit ${l.unit}` : null].filter(Boolean).join(' • ');
+    const where = [l.neighborhood, l.address && !sameStreet(l.title, l.address) ? l.address : null, unitText(l) ? `Unit ${unitText(l).slice(2)}` : null].filter(Boolean).join(' • ');
     return h('div', {},
       h('div', { class: 'row title-row' },
         h('div', { class: 'spacer' },
@@ -1047,6 +1049,10 @@ function openDetail(id, { edit = false } = {}) {
           h('div', { class: 'byline' }, h('span', { class: 'dot' }), (l.stage && l.stage !== 'interested' ? stageLabel(l.stage).toUpperCase() : 'ADDED'),
             h('span', { class: 'muted' }, l.added_by ? ` · by ${l.added_by}` : '', l.source ? ` · ${l.source}` : ''))),
         voteButtons(l)),
+      l.status === 'approved' && l.stage !== 'unavailable' && looksUnavailable(l.description)
+        ? h('div', { class: 'note warn-note' }, 'The listing says it’s not available. ',
+          h('button', { class: 'small', onclick: () => api('PATCH', `/api/listings/${l.id}`, { stage: 'unavailable' }).then(() => toast('Moved to Ruled out: no units available')) }, '🚫 Mark no units available'))
+        : null,
       photoSection(l),
       where ? h('p', { class: 'where' }, where) : null,
       h('div', { class: 'boxed' }, facts.length ? h('h4', {}, 'Details') : null,

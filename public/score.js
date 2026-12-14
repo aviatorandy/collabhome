@@ -53,6 +53,14 @@ export function setAmenities(list, states) {
 
 const amenity = (key) => (l) => amenityState(l, key);
 
+// A listing that says there is nothing to rent right now.
+export function looksUnavailable(text) {
+  const t = String(text || '').trim();
+  if (!t) return false;
+  if (/\b(no (units?|apartments?|rentals?|homes?) (are )?(currently )?available|no availability|no longer available|currently unavailable|off[- ]market|(unit|listing|apartment|home) (is|has been) (rented|leased|taken))\b/i.test(t)) return true;
+  return t.length < 40 && /^(not available|unavailable|none available)\b/i.test(t);
+}
+
 export const CRITERIA = [
   { key: 'price', label: 'Low price', kind: 'num', dir: -1, get: (l) => l.price, must: 'Max $/mo', fmt: (v) => `$${Math.round(v).toLocaleString()}` },
   { key: 'sqft', label: 'More space', kind: 'num', dir: 1, get: (l) => l.sqft, must: 'Min sq ft', fmt: (v) => `${Math.round(v).toLocaleString()} ft²` },

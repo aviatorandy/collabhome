@@ -78,3 +78,9 @@ test('address from pasted text and from listing URLs', async () => {
   assert.equal(fields.title, '240 E 55th St');
   assert.equal(fields.address, '240 E 55th St, Brooklyn, NY');
 });
+
+test('a listing that says no units are available is marked unavailable', () => {
+  assert.equal(extractListing({ meta: { description: 'Not available' } }).fields.stage, 'unavailable');
+  assert.equal(extractListing({ text: 'Sorry, there are no units available at this time.' }).fields.stage, 'unavailable');
+  assert.equal(extractListing({ meta: { description: '1 bd in Crown Heights. Parking not available.' } }).fields.stage, undefined);
+});

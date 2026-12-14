@@ -221,6 +221,14 @@ const cleanTitle = (s) => (s || '').replace(/\s+/g, ' ').trim().slice(0, 200);
  * parts: { url?, title?, meta?, jsonld?: string[], text?, images?: string[] }
  * returns { fields, autofilled }
  */
+// A listing that says there is nothing to rent right now.
+function looksUnavailable(text) {
+  const t = String(text || '').trim();
+  if (!t) return false;
+  if (/\b(no (units?|apartments?|rentals?|homes?) (are )?(currently )?available|no availability|no longer available|currently unavailable|off[- ]market|(unit|listing|apartment|home) (is|has been) (rented|leased|taken))\b/i.test(t)) return true;
+  return t.length < 40 && /^(not available|unavailable|none available)\b/i.test(t);
+}
+
 export function extractListing(parts) {
   const meta = Object.fromEntries(Object.entries(parts.meta || {}).map(([k, v]) => [k.toLowerCase(), v]));
   const url = parts.url || meta['og:url'] || null;
@@ -261,6 +269,8 @@ export function extractListing(parts) {
   const amen = amenitiesFrom([ld.amenityText, metaDesc, body.slice(0, 20000)].filter(Boolean).join('\n'));
   if (amen.length) f.amenities = amen;
 
+  if (looksUnavailable(f.description) || looksUnavailable(pageTitle) || looksUnavailable(body.slice(0, 5000))) f.stage = 'unavailable';
+
   if (!f.title && f.address) f.title = f.address.split(',')[0];
-  return { fields: f, autofilled: Object.keys(f).filter((k) => !['url', 'source'].includes(k)) };
+  return { fields: f, autofilled: Object.keys(f).filter((k) => !['url', 'source', 'stage'].includes(k)) };
 }
