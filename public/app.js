@@ -226,6 +226,7 @@ function render() {
 
   const tabs = [
     ['rank', '⭐ top picks'],
+    ['pipeline', '🗂 pipeline'],
     ['mine', '✋ my order'],
     ['review', '📝 needs review', pending().length],
     ['archived', '🗄 archived', null],
@@ -270,6 +271,7 @@ function renderTab() {
       h('p', { style: 'margin-top:0' }, h('b', {}, 'No places yet. '), 'Click ', h('b', {}, '+ Add place'), ' and paste a StreetEasy, Apartments.com or Zillow link.'),
       h('p', { style: 'margin-bottom:0' }, 'Invite your roommates or partner with ', h('b', {}, '🔗 Invite'), '. Everyone votes and drags their own order; set 🎯 Criteria to score places automatically.'));
   }
+  if (state.tab === 'pipeline') return renderPipeline();
   if (state.tab === 'mine') {
     const { ranked, unranked } = myOrder();
     const byId = new Map(approved().map((l) => [l.id, l]));
@@ -330,8 +332,18 @@ function voteButtons(l) {
 }
 
 const STAGES = [
-  ['interested', 'Interested'], ['tour_requested', 'Tour requested'], ['tour_scheduled', 'Tour scheduled'],
-  ['toured', 'Toured'], ['applied', 'Applied'], ['signed', 'Lease signed 🎉'], ['unavailable', 'No units available'], ['passed', 'Passed'],
+  ['interested', 'Shortlisted'], ['tour_requested', 'Tour requested'], ['tour_scheduled', 'Tour booked'],
+  ['toured', 'Toured'], ['applied', 'Applied'], ['approved', 'Approved'], ['signed', 'Lease signed 🎉'], ['unavailable', 'No units available'], ['passed', 'Passed'],
+];
+// The pipeline: what's next at each stage.
+const PIPE = [
+  ['interested', 'Shortlisted', 'Request a tour'],
+  ['tour_requested', 'Tour requested', 'Get a time'],
+  ['tour_scheduled', 'Tour booked', 'Go see it'],
+  ['toured', 'Toured', 'Everyone review, then decide'],
+  ['applied', 'Applied', 'Wait on the landlord'],
+  ['approved', 'Approved', 'Review and sign the lease'],
+  ['signed', 'Signed 🎉', 'Done'],
 ];
 const stageLabel = (k) => (STAGES.find(([v]) => v === k) || STAGES[0])[1];
 const fmtTour = (iso) => new Date(iso).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -339,8 +351,53 @@ const toLocalInput = (iso) => { if (!iso) return ''; const d = new Date(iso); re
 
 function stageChip(l) {
   if (!l.stage || l.stage === 'interested') return null;
-  const cls = { tour_scheduled: 'good', signed: 'match', passed: 'bad', tour_requested: 'warn' }[l.stage] || '';
+  const cls = { tour_scheduled: 'good', approved: 'good', signed: 'match', passed: 'bad', tour_requested: 'warn' }[l.stage] || '';
   return h('span', { class: `chip ${cls}` }, l.stage === 'tour_scheduled' && l.tour_at ? `🗓 ${fmtTour(l.tour_at)}` : stageLabel(l.stage));
+}
+
+// Pipeline: one column per stage (stacked on phones). Drag a card or use its menu to move it.
+function renderPipeline() {
+  const ls = approved();
+  const ruled = ls.filter((l) => ['passed', 'unavailable'].includes(l.stage));
+  const by = (k) => ls.filter((l) => (l.stage || 'interested') === k);
+  const move = async (id, stage) => {
+    await ensureName();
+    await api('PATCH', `/api/listings/${id}`, { stage });
+    toast(`Moved to ${stageLabel(stage)}`);
+  };
+  const pipeCard = (l) => {
+    const sel = h('select', { class: 'pipe-move', title: 'Move to', onclick: (e) => e.stopPropagation(), onchange: (e) => move(l.id, e.target.value) },
+      [...PIPE.map(([k, label]) => [k, label]), ['passed', 'Passed'], ['unavailable', 'No units available']]
+        .map(([k, label]) => h('option', { value: k, selected: (l.stage || 'interested') === k }, label)));
+    const step = (PIPE.find(([k]) => k === (l.stage || 'interested')) || [])[2];
+    const img = coverOf(l);
+    return h('div', { class: 'pcard' + (img ? ' has-img' : ''), draggable: true, 'data-id': l.id,
+      ondragstart: (e) => { e.dataTransfer.setData('text/plain', String(l.id)); e.dataTransfer.effectAllowed = 'move'; },
+      onclick: () => openDetail(l.id) },
+      img ? h('img', { src: img, alt: '', loading: 'lazy' }) : null,
+      h('div', { class: 'pc-body' },
+        h('b', {}, l.title || l.address || 'Untitled place', unitText(l)),
+        h('div', { class: 'small muted' }, [fmtMoney(l.price), bedsLabel(l.beds)].filter(Boolean).join(' · ')),
+        l.tour_at && ['tour_scheduled', 'tour_requested'].includes(l.stage) ? h('div', { class: 'small' }, `🗓 ${fmtTour(l.tour_at)}`) : null,
+        ['passed', 'unavailable'].includes(l.stage)
+          ? h('div', { class: 'small muted' }, l.stage === 'passed' ? (l.out_reason || 'We passed') : 'No units available')
+          : step && step !== 'Done' ? h('div', { class: 'small next' }, `Next: ${step}`) : null,
+        sel));
+  };
+  const col = (k, label, items, extra = '') => h('section', { class: `pcol ${extra}` + (items.length ? '' : ' empty'), 'data-stage': k,
+    ondragover: (e) => { e.preventDefault(); e.currentTarget.classList.add('over'); },
+    ondragleave: (e) => e.currentTarget.classList.remove('over'),
+    ondrop: (e) => { e.preventDefault(); e.currentTarget.classList.remove('over'); const id = e.dataTransfer.getData('text/plain'); const l = ls.find((x) => String(x.id) === id); if (l && (l.stage || 'interested') !== k) move(l.id, k); } },
+    h('h4', {}, label, h('span', { class: 'count' }, items.length)),
+    items.map(pipeCard));
+  const counts = PIPE.map(([k, label]) => [label, by(k).length]).filter(([, n]) => n);
+  return h('div', {},
+    h('div', { class: 'pipe-summary small' }, counts.length ? counts.map(([label, n]) => h('span', { class: 'chip' }, `${label} ${n}`)) : null,
+      ruled.length ? h('span', { class: 'chip bad' }, `Ruled out ${ruled.length}`) : null),
+    h('p', { class: 'muted small' }, 'Drag a place to the next stage, or use the menu on each card.'),
+    h('div', { class: 'pipeline' },
+      PIPE.map(([k, label]) => col(k, label, by(k))),
+      col('passed', 'Ruled out', ruled, 'out')));
 }
 
 function statusSection(l) {
