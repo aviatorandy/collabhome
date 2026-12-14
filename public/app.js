@@ -369,7 +369,7 @@ function upcomingTours() {
 // Yes / No / ? toggles for the amenities that decide most apartment hunts.
 function amenityPicker(list, onChange) {
   const l = { amenities: list };
-  return h('div', { class: 'amen-grid' }, KEY_AMENITIES.map((a) => {
+  const grid = (items) => h('div', { class: 'amen-grid' }, items.map((a) => {
     const v = amenityState(l, a.key);
     const opt = (val, text) => h('button', {
       type: 'button', class: (v === val ? 'on ' : '') + (val === true ? 'yes' : val === false ? 'no' : 'unk'),
@@ -379,6 +379,10 @@ function amenityPicker(list, onChange) {
       h('span', { class: 'amen-name' }, `${a.icon} ${a.label}`),
       h('div', { class: 'seg' }, opt(true, 'Yes'), opt(false, 'No'), opt(null, '?')));
   }));
+  return h('div', {},
+    grid(KEY_AMENITIES.filter((a) => !a.group)),
+    h('div', { class: 'amen-sub' }, 'Included in rent'),
+    grid(KEY_AMENITIES.filter((a) => a.group === 'included')));
 }
 const KEY_LABELS = new Set(KEY_AMENITIES.flatMap((a) => [a.yes, a.no, ...(a.yesAlso || []), ...(a.noAlso || [])]).map((x) => x.toLowerCase()));
 const otherAmenities = (list) => (list || []).filter((x) => !KEY_LABELS.has(x.toLowerCase()));
@@ -393,7 +397,7 @@ function petChips(l) {
 }
 
 function factsLine(l) {
-  const bits = [bedsLabel(l.beds), l.baths != null ? `${fmtNum(l.baths)} ba` : null, l.sqft ? `${fmtNum(l.sqft)} ft²` : null, l.max_occupants != null ? `👥 max ${l.max_occupants}` : null].filter(Boolean);
+  const bits = [bedsLabel(l.beds), l.baths != null ? `${fmtNum(l.baths)} ba` : null, l.sqft ? `${fmtNum(l.sqft)} ft²` : null, l.max_occupants === 0 ? '👥 no limit' : l.max_occupants != null ? `👥 max ${l.max_occupants}` : null].filter(Boolean);
   return h('div', { class: 'facts' },
     l.price ? h('span', { class: 'price' }, fmtMoney(l.price)) : h('span', { class: 'muted' }, 'No price'),
     bits.length ? ` · ${bits.join(' · ')}` : '',
@@ -921,7 +925,7 @@ const FIELD_DEFS = [
   ['beds', 'Beds (0 = studio)', 'number'],
   ['baths', 'Baths', 'number'],
   ['sqft', 'Sq ft', 'number'],
-  ['max_occupants', 'Max people allowed', 'number'],
+  ['max_occupants', 'Max people allowed', 'people'],
   ['no_fee', 'Broker fee', 'fee'],
   ['url', 'Listing link', 'url', 'full'],
   ['image', 'Photo URL', 'url', 'full'],
@@ -939,6 +943,9 @@ function listingForm(l = {}, { highlight = [], save = null, reopen = null } = {}
     else if (type === 'fee') {
       input = h('select', {}, h('option', { value: '' }, 'Unknown'), h('option', { value: 'true' }, 'No fee'), h('option', { value: 'false' }, 'Has broker fee'));
       input.value = l[key] === true ? 'true' : l[key] === false ? 'false' : '';
+    } else if (type === 'people') {
+      input = h('select', {}, [['', 'Unknown'], ['0', 'No limit (N/A)'], ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => [String(n), `${n} ${n === 1 ? 'person' : 'people'}`])]
+        .map(([v, t]) => h('option', { value: v, selected: String(l[key] ?? '') === v }, t)));
     } else input = h('input', { type, value: l[key] ?? '', step: type === 'number' ? 'any' : null });
     inputs[key] = input;
     return h('label', { class: [span, auto.has(key) ? 'auto' : ''].filter(Boolean).join(' ') }, label, auto.has(key) ? h('span', { class: 'auto-tag' }, 'AUTO') : null, input);
@@ -1076,7 +1083,7 @@ function openDetail(id, { edit = false } = {}) {
       ['Price per ft²', l.price && l.sqft ? `$${(l.price / l.sqft).toFixed(2)}` : null],
       ['Broker fee', l.no_fee === true ? 'No fee' : l.no_fee === false ? 'Yes' : null],
       ['Available', l.available],
-      ['Max people', l.max_occupants != null ? String(l.max_occupants) : null],
+      ['Max people', l.max_occupants === 0 ? 'No limit' : l.max_occupants != null ? String(l.max_occupants) : null],
       ...boardFields().map((f) => [f.label, f.type === 'link' && safeUrl(l.extra?.[f.id]) ? h('a', { href: l.extra[f.id], target: '_blank', rel: 'noopener noreferrer' }, 'Open ↗') : (fmtExtra(f, l.extra?.[f.id]) || h('span', { class: 'muted' }, '—'))]),
       ...l.custom.map((c) => [c.key || 'Note', c.value]),
     ].filter(([, v]) => v);

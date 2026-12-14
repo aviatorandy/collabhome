@@ -23,6 +23,11 @@ export const KEY_AMENITIES = [
   { key: 'doorman', label: 'Doorman', icon: '🛎', yes: 'Doorman', no: 'No doorman' },
   { key: 'gym', label: 'Gym', icon: '🏋️', yes: 'Gym', no: 'No gym' },
   { key: 'parking', label: 'Parking', icon: '🚗', yes: 'Parking', no: 'No parking' },
+  // Included in rent. "All utilities included" counts as yes for each.
+  { key: 'heat', group: 'included', label: 'Heat & hot water', icon: '🔥', yes: 'Heat & hot water included', no: 'Heat not included', yesAlso: ['All utilities included'] },
+  { key: 'gas', group: 'included', label: 'Gas', icon: '🍳', yes: 'Gas included', no: 'Gas not included', yesAlso: ['All utilities included'] },
+  { key: 'electric', group: 'included', label: 'Electric', icon: '💡', yes: 'Electric included', no: 'Electric not included', yesAlso: ['All utilities included'] },
+  { key: 'internet', group: 'included', label: 'Internet', icon: '📶', yes: 'Internet included', no: 'Internet not included', yesAlso: ['All utilities included'] },
 ];
 const KA = Object.fromEntries(KEY_AMENITIES.map((a) => [a.key, a]));
 const labelsOf = (a) => [a.yes, ...(a.yesAlso || []), a.no, ...(a.noAlso || [])];
@@ -67,7 +72,8 @@ export const CRITERIA = [
   { key: 'beds', label: 'Bedrooms', kind: 'num', dir: 1, get: (l) => l.beds, must: 'Min beds', fmt: (v) => (v === 0 ? 'Studio' : `${v} bd`) },
   { key: 'baths', label: 'Bathrooms', kind: 'num', dir: 1, get: (l) => l.baths, must: 'Min baths', fmt: (v) => `${v} ba` },
   { key: 'ppsf', label: 'Value ($/ft²)', kind: 'num', dir: -1, get: (l) => (l.price && l.sqft ? l.price / l.sqft : null), must: 'Max $/ft²', fmt: (v) => `$${v.toFixed(2)}/ft²` },
-  { key: 'people', label: 'Max people allowed', kind: 'num', dir: 1, get: (l) => l.max_occupants ?? null, must: 'Our group size', fmt: (v) => `${v} ${v === 1 ? 'person' : 'people'}`, failText: (v, need) => `Max ${v} ${v === 1 ? 'person' : 'people'} (we're ${need})` },
+  // max_occupants 0 = no limit (N/A)
+  { key: 'people', label: 'Max people allowed', kind: 'num', dir: 1, get: (l) => (l.max_occupants === 0 ? 99 : l.max_occupants ?? null), must: 'Our group size', fmt: (v) => (v >= 99 ? 'No limit' : `${v} ${v === 1 ? 'person' : 'people'}`), failText: (v, need) => `Max ${v} ${v === 1 ? 'person' : 'people'} (we're ${need})` },
   { key: 'rating', label: 'Our star reviews', kind: 'num', dir: 1, get: avgRating, must: 'Min stars', fmt: (v) => `${v.toFixed(1)}★` },
   { key: 'dogs', label: 'Dogs allowed', kind: 'bool', get: amenity('dogs') },
   { key: 'cats', label: 'Cats allowed', kind: 'bool', get: amenity('cats') },
@@ -80,6 +86,8 @@ export const CRITERIA = [
   { key: 'elevator', label: 'Elevator', kind: 'bool', get: amenity('elevator') },
   { key: 'gym', label: 'Gym', kind: 'bool', get: amenity('gym') },
   { key: 'parking', label: 'Parking', kind: 'bool', get: amenity('parking') },
+  { key: 'heat', label: 'Heat & hot water included', kind: 'bool', get: amenity('heat') },
+  { key: 'electric', label: 'Electric included', kind: 'bool', get: amenity('electric') },
 ];
 
 // Score one listing 0-100 against the board's criteria.

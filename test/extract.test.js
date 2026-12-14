@@ -84,3 +84,9 @@ test('a listing that says no units are available is marked unavailable', () => {
   assert.equal(extractListing({ text: 'Sorry, there are no units available at this time.' }).fields.stage, 'unavailable');
   assert.equal(extractListing({ meta: { description: '1 bd in Crown Heights. Parking not available.' } }).fields.stage, undefined);
 });
+
+test('utilities included are picked up from listing text', () => {
+  const a = extractListing({ text: 'Heat and hot water included. Free WiFi.' }).fields.amenities;
+  assert.ok(a.includes('Heat & hot water included'));
+  assert.ok(a.includes('Internet included'));
+});

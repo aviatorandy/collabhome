@@ -38,6 +38,11 @@ const AMENITIES = [
   ['Storage', /\bstorage\b/i],
   ['Pool', /\bpool\b/i],
   ['Furnished', /\bfurnished\b(?!\s*:\s*no)/i],
+  ['Heat & hot water included', /\b(heat (and|&) hot water|heat\/hot water|heat) (is |are )?included\b|\bincludes heat\b/i],
+  ['Gas included', /\b(cooking )?gas (is )?included\b/i],
+  ['Electric included', /\b(electric(ity)?|electric bill) (is )?included\b/i],
+  ['Internet included', /\b(internet|wi-?fi|wifi) (is )?included\b|\bfree (wi-?fi|internet)\b/i],
+  ['All utilities included', /\ball utilities (are )?included\b|\butilities included\b/i],
 ];
 
 const HOME_TYPES = /^(Apartment|Residence|SingleFamilyResidence|House|Accommodation|Room|Suite|ApartmentComplex|RealEstateListing|Product|Offer|Place|LodgingBusiness|Hotel)$/;

@@ -76,3 +76,17 @@ test('group size must-have rules out places that allow fewer people', () => {
   assert.deepEqual(fitScore(ls[1], crit, ls).fails, []);
   assert.deepEqual(fitScore(ls[2], crit, ls).checks, ['Max people allowed']);
 });
+
+test('max people: 0 means no limit and never rules a place out', () => {
+  const crit = { people: { must: true, value: 3 } };
+  const r = fitScore(L(1, { max_occupants: 0 }), crit, []);
+  assert.deepEqual(r.fails, []);
+  assert.deepEqual(r.checks, []);
+});
+
+test('all utilities included counts for each utility', () => {
+  const l = L(1, { amenities: ['All utilities included'] });
+  assert.equal(amenityState(l, 'heat'), true);
+  assert.equal(amenityState(l, 'internet'), true);
+  assert.deepEqual(setAmenities(l.amenities, { internet: false }).sort(), ['Electric included', 'Gas included', 'Heat & hot water included', 'Internet not included']);
+});

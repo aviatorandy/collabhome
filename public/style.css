@@ -263,3 +263,4 @@ main { max-width: 980px; margin: 0 auto; padding: 8px 18px 60px; }
 .replace-opt { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px; border-radius: 14px; font-size: 12px; font-weight: 600; }
 .replace-opt img { width: 96px; height: 96px; object-fit: cover; border-radius: 10px; }
 .replace-opt:hover { outline: 2px solid var(--ink); }
+.amen-sub { margin: 14px 0 2px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
