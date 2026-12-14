@@ -88,7 +88,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal
 
 function askName() {
   return new Promise((resolve) => {
-    const input = h('input', { placeholder: 'e.g. Andy', value: me.name, maxlength: 40 });
+    const input = h('input', { placeholder: 'E.g. Andy', value: me.name, maxlength: 40 });
     const save = () => {
       const v = input.value.trim();
       if (!v) return input.focus();
@@ -535,7 +535,11 @@ const WEIGHTS = [[0, 'Off'], [1, 'Nice'], [2, 'Important'], [3, 'Top priority']]
 function showCriteria() {
   const draft = JSON.parse(JSON.stringify(state.board.criteria || {}));
   const rowsEl = h('div', { class: 'crit-list' });
-  const draw = () => rowsEl.replaceChildren(...CRITERIA.map((c) => {
+  const household = h('input', {
+    type: 'number', min: 1, max: 20, step: 1, class: 'thresh', placeholder: 'e.g. 2', value: draft.people?.value ?? '',
+    oninput: (e) => { const n = Math.round(Number(e.target.value)); if (e.target.value === '' || !(n >= 1)) delete draft.people; else draft.people = { weight: 0, must: true, value: n }; },
+  });
+  const draw = () => rowsEl.replaceChildren(...CRITERIA.filter((c) => c.key !== 'people').map((c) => {
     const cfg = (draft[c.key] ||= { weight: 0, must: false, value: null });
     const seg = h('div', { class: 'seg' }, WEIGHTS.map(([w, label]) => h('button', {
       type: 'button', class: cfg.weight === w ? 'on' : '', onclick: () => { cfg.weight = w; draw(); },
@@ -559,6 +563,9 @@ function showCriteria() {
   showModal([
     h('h2', {}, '🎯 What matters to us?'),
     h('p', { class: 'muted small' }, 'Shared by everyone on the board. Weights score each place 0–100. Must-haves move places that fail them to Ruled out, with the reason (e.g. “No pets”). Unknown details count as neutral and get a “Check” tag, so set them on each place.'),
+    h('div', { class: 'crit household' + (draft.people ? ' active' : '') },
+      h('div', { class: 'crit-name' }, '👥 People in our household'), household,
+      h('span', { class: 'small muted' }, 'Places that allow fewer people move to Ruled out.')),
     rowsEl,
     h('div', { class: 'row', style: 'margin-top:14px;justify-content:flex-end' }, h('button', { onclick: closeModal }, 'Cancel'), h('button', { class: 'primary', onclick: save }, 'Save criteria')),
   ]).classList.add('wide');
