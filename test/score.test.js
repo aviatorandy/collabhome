@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { rankListings, fitScore } from '../public/score.js';
+import { rankListings, fitScore, amenityState, setAmenities } from '../public/score.js';
 
 const L = (id, o = {}) => ({ id, votes: [], reviews: [], amenities: [], ...o });
 const up = (user) => ({ user, value: 1 });
@@ -28,15 +28,16 @@ test('criteria: cheaper and dog-friendly wins; must-have failures sink', () => {
   const criteria = { price: { weight: 3 }, dogs: { weight: 3, must: true } };
   const r = rankListings(ls, { criteria, members: [], rankings: {} });
   assert.deepEqual(r.map((x) => x.l.id), [2, 1, 3]);
-  assert.deepEqual(r[2].fails, ['Dogs allowed']);
+  assert.deepEqual(r[2].fails, ['No pets']);
 });
 
 test('budget must-have uses the threshold; unknown values are neutral, not failures', () => {
   const ls = [L(1, { price: 3200 }), L(2, { price: 2800 }), L(3, {})];
   const f = fitScore(ls[0], { price: { weight: 1, must: true, value: 3000 } }, ls);
-  assert.deepEqual(f.fails, ['Max $/mo $3,000']);
+  assert.deepEqual(f.fails, ['$3,200 (max $3,000)']);
   const unknown = fitScore(ls[2], { price: { weight: 1, must: true, value: 3000 } }, ls);
   assert.deepEqual(unknown.fails, []);
+  assert.deepEqual(unknown.checks, ['Low price']);
   assert.equal(unknown.fit, 50);
 });
 
@@ -54,4 +55,16 @@ test('meh counts as voted but blocks a Match; passed places sink', () => {
   assert.equal(r[0].match, false);
   assert.deepEqual(r[0].waitingOn, []);
   assert.equal(r.at(-1).l.id, 2);
+});
+
+test('key amenities: yes/no/unknown chips round-trip, shared pet labels split', () => {
+  const l = L(1, { amenities: ['Pets allowed', 'Pool', 'Dishwasher'] });
+  assert.equal(amenityState(l, 'dogs'), true);
+  assert.equal(amenityState(l, 'cats'), true);
+  assert.equal(amenityState(l, 'laundry'), null);
+  const next = setAmenities(l.amenities, { dogs: false, laundry: true, dishwasher: null });
+  assert.deepEqual(next.sort(), ['Cats allowed', 'In-unit laundry', 'No dogs', 'Pool']);
+  const r = fitScore(L(2, { amenities: next }), { dogs: { must: true }, ac: { must: true } }, []);
+  assert.deepEqual(r.fails, ['No dogs']);
+  assert.deepEqual(r.checks, ['Central A/C']);
 });

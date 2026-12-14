@@ -1,5 +1,5 @@
 // CollabHome client: plain DOM, no build step.
-import { CRITERIA, rankListings } from './score.js';
+import { CRITERIA, KEY_AMENITIES, amenityState, setAmenities, rankListings } from './score.js';
 
 // ---------- tiny helpers ----------
 function h(tag, attrs = {}, ...kids) {
@@ -282,7 +282,10 @@ function renderTab() {
   const active = Object.values(state.board.criteria || {}).filter((c) => c.weight || c.must).length;
   const sel = h('select', { style: 'width:auto', onchange: (e) => { state.sort = e.target.value; render(); } },
     Object.entries(SORTS).map(([k, [label]]) => h('option', { value: k, selected: state.sort === k }, label)));
-  const matches = rows.filter((r) => r.match).length;
+  const isOut = (r) => r.fails.length > 0 || r.l.stage === 'passed';
+  const live = rows.filter((r) => !isOut(r));
+  const out = rows.filter(isOut).map((r) => (r.l.stage === 'passed' && !r.fails.includes('We passed') ? { ...r, fails: [...r.fails, 'We passed'] } : r));
+  const matches = live.filter((r) => r.match).length;
   return h('div', {},
     upcomingTours(),
     h('div', { class: 'row wrap', style: 'margin-bottom:10px' },
@@ -291,8 +294,13 @@ function renderTab() {
       h('button', { class: 'small', onclick: showCriteria }, active ? `🎯 ${active} criteria set` : '🎯 Set criteria')),
     state.sort === 'best' ? h('p', { class: 'muted small', style: 'margin-top:0' },
       matches ? `${matches} Match${matches > 1 ? 'es' : ''} (everyone gave a 👍) on top. ` : 'When everyone gives a place a 👍 it becomes a Match and jumps to the top. ',
-      active ? 'Then half criteria fit, half group opinion. Places failing a must-have sink to the bottom.' : 'Set criteria (price, size, dogs…) to score places automatically.') : null,
-    h('div', { class: 'list' }, rows.map((r, i) => card(r.l, { rank: i + 1, info: r }))));
+      active ? 'Then half criteria fit, half group opinion. Places that fail a must-have move to Ruled out.' : 'Set criteria (price, size, dogs…) to score places automatically.') : null,
+    live.length ? h('div', { class: 'list' }, live.map((r, i) => card(r.l, { rank: i + 1, info: r })))
+      : h('div', { class: 'hint' }, 'Every place fails a must-have. Check the reasons below, or loosen 🎯 criteria.'),
+    out.length ? h('div', { class: 'ruled-out' },
+      h('h3', { class: 'section-title' }, `Ruled out (${out.length})`),
+      h('p', { class: 'muted small', style: 'margin-top:0' }, 'Each place shows why. Fix wrong info in the place, or change 🎯 criteria.'),
+      h('div', { class: 'list' }, out.map((r) => card(r.l, { info: r })))) : null);
 }
 
 function stars(avg) {
@@ -357,6 +365,32 @@ function upcomingTours() {
     tours.map((l) => h('button', { class: 'tour', onclick: () => openDetail(l.id) }, h('span', { class: 'when' }, fmtTour(l.tour_at)), ' ', l.title || l.address || 'Untitled', l.tour_note ? h('span', { class: 'muted small' }, ` · ${l.tour_note}`) : '')));
 }
 
+// Yes / No / ? toggles for the amenities that decide most apartment hunts.
+function amenityPicker(list, onChange) {
+  const l = { amenities: list };
+  return h('div', { class: 'amen-grid' }, KEY_AMENITIES.map((a) => {
+    const v = amenityState(l, a.key);
+    const opt = (val, text) => h('button', {
+      type: 'button', class: (v === val ? 'on ' : '') + (val === true ? 'yes' : val === false ? 'no' : 'unk'),
+      onclick: (e) => { e.stopPropagation(); onChange(setAmenities(list, { [a.key]: val })); },
+    }, text);
+    return h('div', { class: 'amen' + (v === true ? ' is-yes' : v === false ? ' is-no' : '') },
+      h('span', { class: 'amen-name' }, `${a.icon} ${a.label}`),
+      h('div', { class: 'seg' }, opt(true, 'Yes'), opt(false, 'No'), opt(null, '?')));
+  }));
+}
+const KEY_LABELS = new Set(KEY_AMENITIES.flatMap((a) => [a.yes, a.no, ...(a.yesAlso || []), ...(a.noAlso || [])]).map((x) => x.toLowerCase()));
+const otherAmenities = (list) => (list || []).filter((x) => !KEY_LABELS.has(x.toLowerCase()));
+
+function petChips(l) {
+  return ['dogs', 'cats'].map((k) => {
+    const v = amenityState(l, k);
+    if (v == null) return null;
+    const a = KEY_AMENITIES.find((x) => x.key === k);
+    return h('span', { class: 'chip ' + (v ? 'good' : 'bad'), title: v ? a.yes : a.no }, `${a.icon} ${v ? 'OK' : 'No'}`);
+  });
+}
+
 function factsLine(l) {
   const bits = [bedsLabel(l.beds), l.baths != null ? `${fmtNum(l.baths)} ba` : null, l.sqft ? `${fmtNum(l.sqft)} ft²` : null].filter(Boolean);
   return h('div', { class: 'facts' },
@@ -364,6 +398,9 @@ function factsLine(l) {
     bits.length ? ` · ${bits.join(' · ')}` : '',
     l.price && l.sqft ? h('span', { class: 'muted small' }, ` · $${(l.price / l.sqft).toFixed(2)}/ft²`) : '');
 }
+
+const street = (s) => (s || '').split(',')[0].trim().toLowerCase();
+const sameStreet = (a, b) => !!a && !!b && (a === b || street(a) === street(b) || a.toLowerCase().includes(street(b)));
 
 function card(l, { rank, info, draggable, isNew, pending: isPending }) {
   const avgRating = l.reviews.length ? l.reviews.reduce((s, r) => s + r.rating, 0) / l.reviews.length : null;
@@ -378,13 +415,15 @@ function card(l, { rank, info, draggable, isNew, pending: isPending }) {
     thumbCycler(l),
     h('div', {},
       h('h3', {}, l.title || l.address || 'Untitled place', l.unit && !(l.title || '').includes(l.unit) ? ` #${l.unit}` : ''),
-      h('div', { class: 'sub' }, [l.neighborhood, l.address && l.address !== l.title ? l.address : null].filter(Boolean).join(' · ')),
+      h('div', { class: 'sub' }, [l.neighborhood, l.address && !sameStreet(l.title, l.address) ? l.address : null].filter(Boolean).join(' · ')),
       factsLine(l),
       h('div', { class: 'meta' },
         stageChip(l),
         info?.match ? h('span', { class: 'chip match', title: 'Everyone gave this a thumbs up' }, 'MATCH') : null,
         info?.fit != null ? h('span', { class: 'chip ' + (info.fit >= 70 ? 'good' : ''), title: info.parts.map((p) => `${p.label}: ${p.value}`).join('\n') }, `Fit ${info.fit}`) : null,
         info?.fails.length ? h('span', { class: 'chip bad', title: 'Fails a must-have' }, `✗ ${info.fails.join(', ')}`) : null,
+        info?.checks?.length && !info.fails.length ? h('span', { class: 'chip warn', title: 'Must-have we have no info on yet. Open the place and set it.' }, `? Check ${info.checks.join(', ').toLowerCase()}`) : null,
+        ...petChips(l),
         info && !info.match && info.ups.length && info.waitingOn.length ? h('span', { class: 'chip' }, `Waiting on ${info.waitingOn.join(', ')}`) : null,
         isPending ? h('span', { class: 'chip warn' }, 'Needs approval') : null,
         isNew ? h('span', { class: 'chip warn' }, 'Not ranked yet') : null,
@@ -519,7 +558,7 @@ function showCriteria() {
   };
   showModal([
     h('h2', {}, '🎯 What matters to us?'),
-    h('p', { class: 'muted small' }, 'Shared by everyone on the board. Weights score each place 0–100. Must-haves push places that fail them to the bottom. Unknown details count as neutral, so fill in missing info to sharpen the ranking.'),
+    h('p', { class: 'muted small' }, 'Shared by everyone on the board. Weights score each place 0–100. Must-haves move places that fail them to Ruled out, with the reason (e.g. “No pets”). Unknown details count as neutral and get a “Check” tag, so set them on each place.'),
     rowsEl,
     h('div', { class: 'row', style: 'margin-top:14px;justify-content:flex-end' }, h('button', { onclick: closeModal }, 'Cancel'), h('button', { class: 'primary', onclick: save }, 'Save criteria')),
   ]).classList.add('wide');
@@ -854,8 +893,11 @@ function listingForm(l = {}, { highlight = [], save = null, reopen = null } = {}
   let amenities = [...(l.amenities || [])];
   const amenBox = h('div', { class: 'row wrap' });
   const amenIn = h('input', { placeholder: 'Add amenity…', style: 'width:160px' });
+  const keyBox = h('div');
+  const drawKeys = () => keyBox.replaceChildren(amenityPicker(amenities, (next) => { amenities = next; drawKeys(); }));
+  drawKeys();
   const drawAmen = () => amenBox.replaceChildren(
-    ...amenities.map((a) => h('span', { class: 'chip' + (auto.has('amenities') ? ' warn' : '') }, a, h('button', { type: 'button', title: 'Remove', onclick: () => { amenities = amenities.filter((x) => x !== a); drawAmen(); } }, '×'))),
+    ...otherAmenities(amenities).map((a) => h('span', { class: 'chip' + (auto.has('amenities') ? ' warn' : '') }, a, h('button', { type: 'button', title: 'Remove', onclick: () => { amenities = amenities.filter((x) => x !== a); drawAmen(); } }, '×'))),
     amenIn);
   amenIn.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && amenIn.value.trim()) { e.preventDefault(); amenities.push(amenIn.value.trim()); amenIn.value = ''; drawAmen(); amenIn.focus(); }
@@ -885,7 +927,9 @@ function listingForm(l = {}, { highlight = [], save = null, reopen = null } = {}
   const el = h('div', {},
     h('div', { class: 'grid2' }, fields, extraEls),
     reopen ? h('a', { href: '#', class: 'small', style: 'display:inline-block;margin-top:8px', onclick: (e) => { e.preventDefault(); editField(null); } }, '+ Add a field to every place (commute, laundry…)') : null,
-    h('label', { style: 'margin-top:10px' }, 'Amenities', auto.has('amenities') ? h('span', { class: 'auto-tag' }, 'AUTO') : null),
+    h('label', { style: 'margin-top:12px' }, 'Key amenities', auto.has('amenities') ? h('span', { class: 'auto-tag' }, 'AUTO') : null),
+    keyBox,
+    h('label', { style: 'margin-top:10px' }, 'Other amenities'),
     amenBox,
     h('label', { style: 'margin-top:12px' }, 'Extra info'),
     customBox);
@@ -995,10 +1039,12 @@ function openDetail(id, { edit = false } = {}) {
         voteButtons(l)),
       photoSection(l),
       where ? h('p', { class: 'where' }, where) : null,
-      facts.length ? h('div', { class: 'boxed' }, h('h4', {}, 'Details'),
-        h('dl', { class: 'facts-table' }, facts.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])),
-        l.amenities.length ? h('div', { class: 'row wrap', style: 'margin-top:12px' }, l.amenities.map((a) => h('span', { class: 'chip good' }, a))) : null,
-        l.description ? h('details', { style: 'margin-top:10px' }, h('summary', { class: 'small muted' }, 'Listing description'), h('p', { class: 'small', style: 'white-space:pre-wrap' }, l.description)) : null) : null,
+      h('div', { class: 'boxed' }, facts.length ? h('h4', {}, 'Details') : null,
+        facts.length ? h('dl', { class: 'facts-table' }, facts.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])) : null,
+        h('h4', { style: facts.length ? 'margin-top:14px' : '' }, 'Amenities ', h('span', { class: 'muted small', style: 'text-transform:none;letter-spacing:0;font-weight:500' }, 'tap to set, saves for everyone')),
+        amenityPicker(l.amenities, async (next) => { await ensureName(); await api('PATCH', `/api/listings/${l.id}`, { amenities: next }); }),
+        otherAmenities(l.amenities).length ? h('div', { class: 'row wrap', style: 'margin-top:12px' }, otherAmenities(l.amenities).map((a) => h('span', { class: 'chip good' }, a))) : null,
+        l.description ? h('details', { style: 'margin-top:10px' }, h('summary', { class: 'small muted' }, 'Listing description'), h('p', { class: 'small', style: 'white-space:pre-wrap' }, l.description)) : null),
       l.status === 'approved' ? statusSection(l) : null,
       whySection(l),
       reviewSection(l),

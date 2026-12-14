@@ -230,3 +230,21 @@ main { max-width: 980px; margin: 0 auto; padding: 8px 18px 60px; }
   .title-row .votes { order: 2; width: 100%; margin-top: 12px; }
   .action-bar .pill { padding: 8px 12px; }
 }
+
+/* Key amenities: Yes / No / ? */
+.amen-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px 14px; margin-top: 6px; }
+.amen { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 4px 4px 10px; border-radius: 999px; background: #f6f6f8; }
+.amen.is-yes { background: var(--green-soft); }
+.amen.is-no { background: #ffe3e1; }
+.amen-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.amen .seg { background: rgba(255,255,255,.7); }
+.amen .seg button { padding: 3px 9px; }
+.amen .seg button.on.yes { background: var(--green); color: #fff; }
+.amen .seg button.on.no { background: var(--down); color: #fff; }
+.amen .seg button.on.unk { background: var(--ink); color: #fff; }
+
+/* Ruled out section under the ranking */
+.ruled-out { margin-top: 28px; }
+.ruled-out .section-title { font-family: var(--display); font-weight: 900; text-transform: uppercase; font-size: 18px; margin: 0 0 4px; }
+.ruled-out .card { opacity: .72; }
+.ruled-out .card:hover { opacity: 1; }

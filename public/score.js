@@ -9,8 +9,49 @@
 const has = (l, ...names) => names.some((n) => (l.amenities || []).some((a) => a.toLowerCase() === n.toLowerCase()));
 const avgRating = (l) => (l.reviews?.length ? l.reviews.reduce((s, r) => s + r.rating, 0) / l.reviews.length : null);
 
-// yes/no/unknown from amenity chips. Absence means unknown, not "no".
-const amenity = (yes, no = []) => (l) => (has(l, ...no) ? false : has(l, ...yes) ? true : null);
+// Key amenities are stored as chips in l.amenities: a "yes" label, an explicit
+// "no" label, or neither (unknown). Shared labels ("Pets allowed", "No pets")
+// count for both dogs and cats.
+export const KEY_AMENITIES = [
+  { key: 'dogs', label: 'Dogs', icon: '🐶', yes: 'Dogs allowed', no: 'No dogs', yesAlso: ['Pets allowed'], noAlso: ['No pets'] },
+  { key: 'cats', label: 'Cats', icon: '🐱', yes: 'Cats allowed', no: 'No cats', yesAlso: ['Pets allowed'], noAlso: ['No pets'] },
+  { key: 'laundry', label: 'In-unit laundry', icon: '🧺', yes: 'In-unit laundry', no: 'No in-unit laundry' },
+  { key: 'dishwasher', label: 'Dishwasher', icon: '🍽', yes: 'Dishwasher', no: 'No dishwasher' },
+  { key: 'ac', label: 'Central A/C', icon: '❄️', yes: 'Central A/C', no: 'No central A/C' },
+  { key: 'outdoor', label: 'Outdoor space', icon: '🌿', yes: 'Outdoor space', no: 'No outdoor space', yesAlso: ['Roof deck'] },
+  { key: 'elevator', label: 'Elevator', icon: '🛗', yes: 'Elevator', no: 'Walk-up' },
+  { key: 'doorman', label: 'Doorman', icon: '🛎', yes: 'Doorman', no: 'No doorman' },
+  { key: 'gym', label: 'Gym', icon: '🏋️', yes: 'Gym', no: 'No gym' },
+  { key: 'parking', label: 'Parking', icon: '🚗', yes: 'Parking', no: 'No parking' },
+];
+const KA = Object.fromEntries(KEY_AMENITIES.map((a) => [a.key, a]));
+const labelsOf = (a) => [a.yes, ...(a.yesAlso || []), a.no, ...(a.noAlso || [])];
+
+// true / false / null (unknown) for one key amenity.
+export function amenityState(l, key) {
+  const a = KA[key];
+  if (has(l, a.no)) return false;
+  if (has(l, a.yes)) return true;
+  if (has(l, ...(a.noAlso || []))) return false;
+  if (has(l, ...(a.yesAlso || []))) return true;
+  return null;
+}
+
+// Rewrite the amenity chips with new yes/no/unknown states for key amenities,
+// keeping every other chip ("Laundry in building", "Pool"...) as is.
+export function setAmenities(list, states) {
+  const keyLabels = new Set(KEY_AMENITIES.flatMap(labelsOf).map((x) => x.toLowerCase()));
+  const l = { amenities: list || [] };
+  const out = l.amenities.filter((x) => !keyLabels.has(x.toLowerCase()));
+  for (const a of KEY_AMENITIES) {
+    const v = a.key in states ? states[a.key] : amenityState(l, a.key);
+    if (v === true) out.push(a.yes);
+    else if (v === false) out.push(a.no);
+  }
+  return out;
+}
+
+const amenity = (key) => (l) => amenityState(l, key);
 
 export const CRITERIA = [
   { key: 'price', label: 'Low price', kind: 'num', dir: -1, get: (l) => l.price, must: 'Max $/mo', fmt: (v) => `$${Math.round(v).toLocaleString()}` },
@@ -19,16 +60,17 @@ export const CRITERIA = [
   { key: 'baths', label: 'Bathrooms', kind: 'num', dir: 1, get: (l) => l.baths, must: 'Min baths', fmt: (v) => `${v} ba` },
   { key: 'ppsf', label: 'Value ($/ft²)', kind: 'num', dir: -1, get: (l) => (l.price && l.sqft ? l.price / l.sqft : null), must: 'Max $/ft²', fmt: (v) => `$${v.toFixed(2)}/ft²` },
   { key: 'rating', label: 'Our star reviews', kind: 'num', dir: 1, get: avgRating, must: 'Min stars', fmt: (v) => `${v.toFixed(1)}★` },
-  { key: 'dogs', label: 'Dogs allowed', kind: 'bool', get: amenity(['Dogs allowed', 'Pets allowed'], ['No dogs', 'No pets']) },
-  { key: 'cats', label: 'Cats allowed', kind: 'bool', get: amenity(['Cats allowed', 'Pets allowed'], ['No pets']) },
-  { key: 'no_fee', label: 'No broker fee', kind: 'bool', get: (l) => l.no_fee ?? null },
-  { key: 'laundry', label: 'In-unit laundry', kind: 'bool', get: amenity(['In-unit laundry']) },
-  { key: 'dishwasher', label: 'Dishwasher', kind: 'bool', get: amenity(['Dishwasher']) },
-  { key: 'outdoor', label: 'Outdoor space', kind: 'bool', get: amenity(['Outdoor space', 'Roof deck']) },
-  { key: 'doorman', label: 'Doorman', kind: 'bool', get: amenity(['Doorman']) },
-  { key: 'elevator', label: 'Elevator', kind: 'bool', get: amenity(['Elevator']) },
-  { key: 'gym', label: 'Gym', kind: 'bool', get: amenity(['Gym']) },
-  { key: 'parking', label: 'Parking', kind: 'bool', get: amenity(['Parking']) },
+  { key: 'dogs', label: 'Dogs allowed', kind: 'bool', get: amenity('dogs') },
+  { key: 'cats', label: 'Cats allowed', kind: 'bool', get: amenity('cats') },
+  { key: 'no_fee', label: 'No broker fee', kind: 'bool', no: 'Broker fee', get: (l) => l.no_fee ?? null },
+  { key: 'laundry', label: 'In-unit laundry', kind: 'bool', get: amenity('laundry') },
+  { key: 'dishwasher', label: 'Dishwasher', kind: 'bool', get: amenity('dishwasher') },
+  { key: 'ac', label: 'Central A/C', kind: 'bool', get: amenity('ac') },
+  { key: 'outdoor', label: 'Outdoor space', kind: 'bool', get: amenity('outdoor') },
+  { key: 'doorman', label: 'Doorman', kind: 'bool', get: amenity('doorman') },
+  { key: 'elevator', label: 'Elevator', kind: 'bool', get: amenity('elevator') },
+  { key: 'gym', label: 'Gym', kind: 'bool', get: amenity('gym') },
+  { key: 'parking', label: 'Parking', kind: 'bool', get: amenity('parking') },
 ];
 
 // Score one listing 0-100 against the board's criteria.
@@ -40,6 +82,7 @@ export function fitScore(l, criteria, all) {
   const parts = [];
   const fails = [];
   const unknown = [];
+  const checks = []; // must-haves we don't know yet
   for (const c of CRITERIA) {
     const cfg = criteria?.[c.key];
     if (!cfg || (!cfg.weight && !cfg.must)) continue;
@@ -47,9 +90,10 @@ export function fitScore(l, criteria, all) {
     let s = null;
     if (v == null) {
       unknown.push(c.label);
+      if (cfg.must && (c.kind === 'bool' || cfg.value != null)) checks.push(c.label);
     } else if (c.kind === 'bool') {
       s = v ? 100 : 0;
-      if (cfg.must && !v) fails.push(c.label);
+      if (cfg.must && !v) fails.push(c.no || (KA[c.key] && [KA[c.key].no, ...(KA[c.key].noAlso || [])].find((x) => has(l, x))) || c.label);
     } else {
       const vals = all.map(c.get).filter((x) => x != null);
       const lo = Math.min(...vals);
@@ -57,7 +101,7 @@ export function fitScore(l, criteria, all) {
       const range = Math.max(hi - lo, Math.abs(hi) * 0.15, 1e-9);
       s = c.dir > 0 ? (100 * (v - lo)) / range : (100 * (hi - v)) / range;
       s = Math.max(0, Math.min(100, s));
-      if (cfg.must && cfg.value != null && (c.dir > 0 ? v < cfg.value : v > cfg.value)) fails.push(`${c.must} ${c.fmt(cfg.value)}`);
+      if (cfg.must && cfg.value != null && (c.dir > 0 ? v < cfg.value : v > cfg.value)) fails.push(`${c.fmt(v)} (${c.dir > 0 ? 'min' : 'max'} ${c.fmt(cfg.value)})`);
     }
     if (cfg.weight) {
       const used = s ?? 50; // unknown counts as neutral
@@ -66,7 +110,7 @@ export function fitScore(l, criteria, all) {
       parts.push({ key: c.key, label: c.label, weight: cfg.weight, score: s, value: v == null ? '?' : c.kind === 'bool' ? (v ? 'Yes' : 'No') : c.fmt(v) });
     }
   }
-  return { fit: wsum ? Math.round(total / wsum) : null, parts, fails, unknown };
+  return { fit: wsum ? Math.round(total / wsum) : null, parts, fails, unknown, checks };
 }
 
 // Group opinion 0-100 from thumbs and everyone's drag rankings.
