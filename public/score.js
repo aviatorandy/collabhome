@@ -150,7 +150,7 @@ export function rankListings(listings, { criteria, members, rankings }) {
     const score = f.fit == null ? o.opinion : Math.round((f.fit + o.opinion) / 2);
     return { l, ...f, ...o, score };
   }).sort((a, b) =>
-    (a.l.stage === 'passed') - (b.l.stage === 'passed')
+    (['passed', 'unavailable'].includes(a.l.stage)) - (['passed', 'unavailable'].includes(b.l.stage))
     || (a.fails.length > 0) - (b.fails.length > 0)
     || b.match - a.match
     || b.score - a.score

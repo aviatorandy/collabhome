@@ -8,7 +8,7 @@ export const LISTING_FIELDS = [
   'url', 'image', 'source', 'description', 'available', 'no_fee', 'amenities', 'custom',
   'stage', 'tour_at', 'tour_note', 'max_occupants',
 ];
-export const STAGES = ['interested', 'tour_requested', 'tour_scheduled', 'toured', 'applied', 'signed', 'passed'];
+export const STAGES = ['interested', 'tour_requested', 'tour_scheduled', 'toured', 'applied', 'signed', 'passed', 'unavailable'];
 const JSON_FIELDS = new Set(['amenities', 'custom', 'autofilled']);
 const NUM_FIELDS = new Set(['price', 'beds', 'baths', 'sqft', 'max_occupants']);
 

@@ -249,3 +249,8 @@ main { max-width: 980px; margin: 0 auto; padding: 8px 18px 60px; }
 .ruled-out .card { opacity: .72; }
 .ruled-out .card:hover { opacity: 1; }
 .crit.household { grid-template-columns: auto 90px 1fr; margin-bottom: 10px; border: 2px solid var(--ink); }
+.photo-add.empty { aspect-ratio: auto; height: 120px; }
+@media (max-width: 640px) {
+  .action-bar { flex-wrap: wrap; max-width: 100%; border-radius: 22px; gap: 6px; }
+  .action-bar .pill { padding: 7px 11px; font-size: 13px; }
+}

@@ -282,9 +282,10 @@ function renderTab() {
   const active = Object.values(state.board.criteria || {}).filter((c) => c.weight || c.must).length;
   const sel = h('select', { style: 'width:auto', onchange: (e) => { state.sort = e.target.value; render(); } },
     Object.entries(SORTS).map(([k, [label]]) => h('option', { value: k, selected: state.sort === k }, label)));
-  const isOut = (r) => r.fails.length > 0 || r.l.stage === 'passed';
+  const OUT_REASON = { passed: 'We passed', unavailable: 'No units available' };
+  const isOut = (r) => r.fails.length > 0 || !!OUT_REASON[r.l.stage];
   const live = rows.filter((r) => !isOut(r));
-  const out = rows.filter(isOut).map((r) => (r.l.stage === 'passed' && !r.fails.includes('We passed') ? { ...r, fails: [...r.fails, 'We passed'] } : r));
+  const out = rows.filter(isOut).map((r) => (OUT_REASON[r.l.stage] ? { ...r, fails: [OUT_REASON[r.l.stage], ...r.fails] } : r));
   const matches = live.filter((r) => r.match).length;
   return h('div', {},
     upcomingTours(),
@@ -324,7 +325,7 @@ function voteButtons(l) {
 
 const STAGES = [
   ['interested', 'Interested'], ['tour_requested', 'Tour requested'], ['tour_scheduled', 'Tour scheduled'],
-  ['toured', 'Toured'], ['applied', 'Applied'], ['signed', 'Lease signed 🎉'], ['passed', 'Passed'],
+  ['toured', 'Toured'], ['applied', 'Applied'], ['signed', 'Lease signed 🎉'], ['unavailable', 'No units available'], ['passed', 'Passed'],
 ];
 const stageLabel = (k) => (STAGES.find(([v]) => v === k) || STAGES[0])[1];
 const fmtTour = (iso) => new Date(iso).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -358,7 +359,7 @@ function statusSection(l) {
 
 function upcomingTours() {
   const now = Date.now() - 2 * 3600e3;
-  const tours = approved().filter((l) => l.tour_at && new Date(l.tour_at).getTime() > now && l.stage !== 'passed')
+  const tours = approved().filter((l) => l.tour_at && new Date(l.tour_at).getTime() > now && !['passed', 'unavailable'].includes(l.stage))
     .sort((a, b) => new Date(a.tour_at) - new Date(b.tour_at));
   if (!tours.length) return null;
   return h('div', { class: 'tours' }, h('b', {}, '🗓 Upcoming tours'),
@@ -418,7 +419,7 @@ function card(l, { rank, info, draggable, isNew, pending: isPending }) {
       h('div', { class: 'sub' }, [l.neighborhood, l.address && !sameStreet(l.title, l.address) ? l.address : null].filter(Boolean).join(' · ')),
       factsLine(l),
       h('div', { class: 'meta' },
-        stageChip(l),
+        info && ['passed', 'unavailable'].includes(l.stage) ? null : stageChip(l),
         info?.match ? h('span', { class: 'chip match', title: 'Everyone gave this a thumbs up' }, 'MATCH') : null,
         info?.fit != null ? h('span', { class: 'chip ' + (info.fit >= 70 ? 'good' : ''), title: info.parts.map((p) => `${p.label}: ${p.value}`).join('\n') }, `Fit ${info.fit}`) : null,
         info?.fails.length ? h('span', { class: 'chip bad', title: 'Fails a must-have' }, `✗ ${info.fails.join(', ')}`) : null,
@@ -731,7 +732,7 @@ function photoSection(l) {
   };
   const grid = h('div', { class: 'photo-grid' },
     l.photos.map((p, i) => h('img', { src: p.src, loading: 'lazy', referrerpolicy: 'no-referrer', title: p.user ? `Added by ${p.user}` : '', onclick: () => lightbox(l, i), onerror: (e) => e.target.classList.add('broken') })),
-    room > 0 ? h('button', { class: 'photo-add', type: 'button', onclick: () => pickFiles(addFiles) }, '+', h('span', {}, 'Add photo')) : null);
+    room > 0 ? h('button', { class: 'photo-add' + (l.photos.length ? '' : ' empty'), type: 'button', onclick: () => pickFiles(addFiles) }, '+', h('span', {}, 'Add photo')) : null);
   const sec = h('div', { class: 'section photo-section' },
     h('h4', {}, `Photos (${l.photos.length}/${MAX_PHOTOS})`),
     grid,
@@ -1035,7 +1036,7 @@ function openDetail(id, { edit = false } = {}) {
       ...l.custom.map((c) => [c.key || 'Note', c.value]),
     ].filter(([, v]) => v);
     const layout = [bedsLabel(l.beds), l.baths != null ? `${fmtNum(l.baths)} ba` : null, l.sqft ? `${fmtNum(l.sqft)} ft²` : null].filter(Boolean).join(' • ');
-    const where = [l.neighborhood, l.address, l.unit ? `Unit ${l.unit}` : null].filter(Boolean).join(' • ');
+    const where = [l.neighborhood, l.address && !sameStreet(l.title, l.address) ? l.address : null, l.unit ? `Unit ${l.unit}` : null].filter(Boolean).join(' • ');
     return h('div', {},
       h('div', { class: 'row title-row' },
         h('div', { class: 'spacer' },
@@ -1060,6 +1061,9 @@ function openDetail(id, { edit = false } = {}) {
       commentSection(l),
       h('div', { class: 'action-bar' },
         safeUrl(l.url) ? h('a', { href: l.url, target: '_blank', rel: 'noopener noreferrer' }, h('button', { class: 'pill' }, `↗ ${l.source || 'listing'}`)) : null,
+        l.status === 'approved' ? (l.stage === 'unavailable'
+          ? h('button', { class: 'pill', onclick: () => api('PATCH', `/api/listings/${l.id}`, { stage: 'interested' }).then(() => toast('Back in the ranking')) }, '↺ available again')
+          : h('button', { class: 'pill', title: 'Move to Ruled out: no units available', onclick: () => api('PATCH', `/api/listings/${l.id}`, { stage: 'unavailable' }).then(() => toast('Moved to Ruled out: no units available')) }, '🚫 none available')) : null,
         h('button', { class: 'pill', onclick: () => { editing = true; draw(l); } }, '✎ edit'),
         l.status === 'archived'
           ? h('button', { class: 'pill', onclick: () => api('PATCH', `/api/listings/${l.id}`, { status: 'approved' }).then(() => toast('Restored')) }, '↺ restore')
