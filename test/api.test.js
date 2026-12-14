@@ -35,6 +35,9 @@ test('import -> approve -> vote, note, review, rank', async (t) => {
   await call('PUT', `/api/listings/${id}/vote`, { value: 0 }, 'Alex'); // meh
   await call('PATCH', `/api/listings/${id}`, { stage: 'tour_scheduled', tour_at: '2026-12-20T19:00:00Z', tour_note: 'Meet broker in lobby' });
   assert.equal((await call('PATCH', `/api/listings/${id}`, { stage: 'bogus' })).body.stage, 'tour_scheduled');
+  const moved = (await call('PATCH', `/api/listings/${id}`, { tour_note: 'Meet broker in lobby' }, 'Alex')).body;
+  assert.equal(moved.stage_by, 'Sam', 'editing other fields keeps who moved the stage');
+  assert.ok(moved.stage_at);
   await call('POST', `/api/listings/${id}/comments`, { body: 'Ask about laundry' });
   await call('PUT', `/api/listings/${id}/review`, { rating: 4, body: 'Bright' });
   await call('PUT', `/api/boards/${board.id}/rankings`, { order: [manual.id, id] });

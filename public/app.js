@@ -28,7 +28,8 @@ const timeAgo = (iso) => {
   if (s < 60) return 'just now';
   if (s < 3600) return `${Math.floor(s / 60)}m ago`;
   if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
-  return `${Math.floor(s / 86400)}d ago`;
+  if (s < 7 * 86400) return `${Math.floor(s / 86400)}d ago`;
+  return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 };
 function toast(msg) {
   const t = document.getElementById('toast');
@@ -452,7 +453,7 @@ function render() {
       h('button', { class: 'pill hide-sm', onclick: showCriteria }, '🎯 criteria'),
       h('button', { class: 'pill', onclick: shareBoard }, '👥 people'),
       h('button', { class: 'pill hide-sm', onclick: showDocs }, '📄 docs'),
-      canEditBoard() ? h('button', { class: 'pill hide-sm', onclick: showBookmarklet }, '🔖 import button') : null,
+      canEditBoard() ? h('button', { class: 'pill hide-sm', onclick: showBookmarklet }, '🔖 1-click save') : null,
       accountButton(),
       canEditBoard() ? h('button', { class: 'primary pill', onclick: () => showAdd() }, '+ add place') : null,
     )),
@@ -559,6 +560,13 @@ const PIPE = [
   ['signed', 'Signed 🎉', 'Done'],
 ];
 const stageLabel = (k) => (STAGES.find(([v]) => v === k) || STAGES[0])[1];
+// "Added by Andy · 3d ago · Tour requested by Dana · 1h ago"
+function trail(l) {
+  const bits = [];
+  if (l.added_by || l.created_at) bits.push(['Added', l.added_by ? ` by ${l.added_by}` : '', l.created_at ? ` · ${timeAgo(l.created_at)}` : ''].join(''));
+  if (l.stage && l.stage !== 'interested' && l.stage_at) bits.push(`${stageLabel(l.stage)}${l.stage_by ? ` by ${l.stage_by}` : ''} · ${timeAgo(l.stage_at)}`);
+  return bits.join('  ·  ');
+}
 const fmtTour = (iso) => new Date(iso).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const toLocalInput = (iso) => { if (!iso) return ''; const d = new Date(iso); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
 
@@ -764,7 +772,8 @@ function card(l, { rank, info, draggable, isNew, pending: isPending }) {
         isNew ? h('span', { class: 'chip warn' }, 'Not ranked yet') : null,
         l.no_fee === true ? h('span', { class: 'chip good' }, 'No fee') : l.no_fee === false ? h('span', { class: 'chip warn' }, 'Broker fee') : null,
         l.available ? h('span', { class: 'chip' }, `Avail. ${l.available}`) : null,
-        l.source ? h('span', { class: 'chip' }, l.source) : null)),
+        l.source ? h('span', { class: 'chip' }, l.source) : null),
+      trail(l) ? h('div', { class: 'trail' }, trail(l)) : null),
     h('div', { class: 'side' },
       isPending ? h('button', { class: 'primary', onclick: (e) => { e.stopPropagation(); openReview(l.id); } }, 'Review') : voteButtons(l),
       !isPending ? h('div', { class: 'small muted' },
@@ -993,15 +1002,26 @@ function bookmarkletCode() {
 }
 
 function showBookmarklet() {
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  const browser = (bar, body) => h('div', { class: 'bm-browser' },
+    h('div', { class: 'bm-chrome' }, h('i'), h('i'), h('i'), h('span', { class: 'bm-url' })),
+    h('div', { class: 'bm-bar' }, bar), h('div', { class: 'bm-body' }, body));
+  const pill = (cls = '') => h('span', { class: 'bm-pill ' + cls }, '＋ AptPilot');
+  const listing = h('div', { class: 'bm-listing' }, h('div', { class: 'bm-photo' }), h('div', {}, h('b', {}, '$3,450/mo'), h('div', { class: 'bm-line' }), h('div', { class: 'bm-line short' })));
+  const step = (n, title, art) => h('div', { class: 'bm-step' }, art, h('div', { class: 'bm-cap' }, h('span', { class: 'bm-n' }, n), title));
   showModal([
-    h('h2', {}, '1-click import from any listing site'),
-    h('p', { class: 'muted small' }, 'StreetEasy, Zillow and Apartments.com often block servers from reading their pages. This button runs in your own browser instead, so it works even when pasting a link doesn’t.'),
-    h('ol', { class: 'steps' },
-      h('li', {}, 'Drag this button to your bookmarks bar: ', h('a', { class: 'bookmarklet', href: bookmarkletCode(), onclick: (e) => { e.preventDefault(); toast('Drag it to your bookmarks bar instead of clicking'); } }, '＋ AptPilot')),
-      h('li', {}, 'Open any listing (StreetEasy, Apartments.com, Zillow, Craigslist…).'),
-      h('li', {}, 'Click the bookmark. This board opens with the details filled in for you to approve.')),
-    h('p', { class: 'muted small' }, 'The bookmark is tied to this board. It’s a one-time setup on a computer. On a phone, use “+ Add place” → 📄 Import a PDF (Share → Print → Save as PDF on the listing).'),
-    h('div', { class: 'row', style: 'justify-content:flex-end' }, h('button', { onclick: closeModal }, 'Close')),
+    h('h2', {}, 'Save listings in 1 click'),
+    h('p', { class: 'muted small' }, 'Works on any listing site, even ones that block pasted links.'),
+    h('div', { class: 'bm-steps' },
+      step(1, 'Drag the button up to your bookmarks bar', browser([h('span', { class: 'bm-slot' }, pill('bm-drop'))], h('div', { class: 'bm-blank' }))),
+      step(2, 'Open any listing', browser([pill()], listing)),
+      step(3, 'Click it. Your board opens, filled in', browser([pill('bm-click')], h('div', { class: 'bm-filled' },
+        h('div', {}, '206 Scholes St ', h('em', {}, 'AUTO')), h('div', {}, '$3,450 · 1 bd ', h('em', {}, 'AUTO')))))),
+    h('div', { class: 'bm-grab' },
+      h('a', { class: 'bookmarklet', href: bookmarkletCode(), onclick: (e) => { e.preventDefault(); toast('Drag it to your bookmarks bar instead of clicking'); } }, '＋ AptPilot'),
+      h('span', { class: 'muted small' }, '← drag this. No bookmarks bar? Press ', h('kbd', {}, mac ? '⌘ ⇧ B' : 'Ctrl ⇧ B'))),
+    h('p', { class: 'muted small' }, `Saves to “${state.board.name}”. Make one button per board. On a phone, use + add place → 📄 Import a PDF.`),
+    h('div', { class: 'row', style: 'justify-content:flex-end' }, h('button', { onclick: closeModal }, 'Done')),
   ]);
 }
 
@@ -1308,7 +1328,7 @@ function showAdd(prefill = '') {
       h('span', { class: 'muted small' }, 'On the listing, use Print → Save as PDF, then pick or drop it here (photos too).'), pdfInput),
     status,
     h('div', { class: 'row', style: 'margin-top:12px' },
-      h('a', { href: '#', class: 'small', onclick: (e) => { e.preventDefault(); showBookmarklet(); } }, '🔖 Get the 1-click import button'),
+      h('a', { href: '#', class: 'small', onclick: (e) => { e.preventDefault(); showBookmarklet(); } }, '🔖 Get the 1-click save button'),
       h('span', { class: 'spacer' }), go),
   ]);
   drawThumbs();
@@ -1541,7 +1561,8 @@ function openDetail(id, { edit = false } = {}) {
             l.price ? h('span', { class: 'badge' }, fmtMoney(l.price)) : null,
             layout ? h('span', { class: 'lead muted' }, layout) : null),
           h('div', { class: 'byline' }, h('span', { class: 'dot' }), (l.stage && l.stage !== 'interested' ? stageLabel(l.stage).toUpperCase() : 'ADDED'),
-            h('span', { class: 'muted' }, l.added_by ? ` · by ${l.added_by}` : '', l.source ? ` · ${l.source}` : '')),
+            h('span', { class: 'muted' }, l.source ? ` · ${l.source}` : '')),
+          trail(l) ? h('div', { class: 'trail' }, trail(l)) : null,
           safeUrl(l.url) ? h('a', { class: 'listing-link', href: l.url, target: '_blank', rel: 'noopener noreferrer' }, `View listing on ${l.source || 'the site'} ↗`) : null),
         voteButtons(l)),
       l.status === 'approved' && !['passed', 'unavailable'].includes(l.stage) ? stageStepper(l) : null,

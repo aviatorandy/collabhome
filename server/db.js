@@ -140,6 +140,9 @@ const SCHEMA = `
   ALTER TABLE members ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'editor';
   CREATE INDEX IF NOT EXISTS members_user ON members(user_id);
   ALTER TABLE boards ADD COLUMN IF NOT EXISTS invite_token TEXT;
+  -- v9: who moved a place to its current stage, and when
+  ALTER TABLE listings ADD COLUMN IF NOT EXISTS stage_by TEXT;
+  ALTER TABLE listings ADD COLUMN IF NOT EXISTS stage_at TIMESTAMPTZ;
 `;
 
 // Application documents each person can tick off.
@@ -341,6 +344,7 @@ export class Store {
         `UPDATE rankings SET "user" = $1 WHERE "user" = $2 AND board_id IN ${boards}`,
         `UPDATE listings SET added_by = $1 WHERE added_by = $2 AND board_id IN ${boards}`,
         `UPDATE listings SET approved_by = $1 WHERE approved_by = $2 AND board_id IN ${boards}`,
+        `UPDATE listings SET stage_by = $1 WHERE stage_by = $2 AND board_id IN ${boards}`,
         `UPDATE boards SET docs = (docs - $2::text) || jsonb_build_object($1::text, docs -> $2::text) WHERE docs ? $2::text AND id IN ${boards}`,
         `UPDATE members SET name = $1 WHERE user_id = $3 AND name = $2`,
       ]) await tx.query(sql, [clean, old, user.id]);
@@ -405,7 +409,16 @@ export class Store {
     const add = (expr, v) => { vals.push(v); sets.push(expr.replace('?', `$${vals.length}`)); };
     for (const f of LISTING_FIELDS) {
       const v = cleanValue(f, data[f]);
-      if (v !== undefined) add(`${f} = ?`, v);
+      if (v === undefined) continue;
+      if (f === 'stage') {
+        // SET reads the old row, so this only stamps a real change.
+        vals.push(v, user);
+        const nv = `$${vals.length - 1}`;
+        const by = `$${vals.length}`;
+        sets.push(`stage_at = CASE WHEN stage IS DISTINCT FROM ${nv} THEN now() ELSE stage_at END`,
+          `stage_by = CASE WHEN stage IS DISTINCT FROM ${nv} THEN ${by} ELSE stage_by END`);
+      }
+      add(`${f} = ?`, v);
     }
     // Merge so two people editing different columns don't overwrite each other.
     if (data.extra) add('extra = jsonb_strip_nulls(extra || ?::jsonb)', JSON.stringify(cleanExtra(data.extra)));
