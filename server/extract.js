@@ -42,6 +42,8 @@ const AMENITIES = [
   ['Gas included', /\b(cooking )?gas (is )?included\b/i],
   ['Electric included', /\b(electric(ity)?|electric bill) (is )?included\b/i],
   ['Internet included', /\b(internet|wi-?fi|wifi) (is )?included\b|\bfree (wi-?fi|internet)\b/i],
+  ['Guarantor accepted', /\bguarantors? (are )?(accepted|welcome|ok|allowed)\b|\baccepts? (insurent|the ?guarantors|leap|rhino)\b/i],
+  ['No guarantors', /\bno guarantors?\b|\bguarantors? (are )?not (accepted|allowed)\b/i],
   ['All utilities included', /\ball utilities (are )?included\b|\butilities included\b/i],
 ];
 
@@ -273,6 +275,17 @@ export function extractListing(parts) {
 
   const amen = amenitiesFrom([ld.amenityText, metaDesc, body.slice(0, 20000)].filter(Boolean).join('\n'));
   if (amen.length) f.amenities = amen;
+
+  // Terms: lease length, application fee, income rule.
+  const terms = [metaDesc, body.slice(0, 30000)].join('\n');
+  const lease = terms.match(/\b(\d{1,2})[\s-]*(?:month|mo)s?\.?\s+lease\b|\blease (?:term|length)\s*:?\s*(\d{1,2})\s*(?:months|mo)\b/i);
+  if (lease) f.lease_months = Number(lease[1] || lease[2]);
+  else if (/\bmonth[\s-]to[\s-]month\b/i.test(terms)) f.lease_months = 0;
+  const appFee = terms.match(/\bapplication fee\s*(?:is|of|:)?\s*\$\s?(\d{1,4})\b/i);
+  if (appFee) f.app_fee = Number(appFee[1]);
+  const incomeX = terms.match(/\b(\d{2})\s?x\s*(?:the\s+)?(?:monthly\s+)?rent\b/i);
+  if (incomeX && +incomeX[1] >= 20 && +incomeX[1] <= 100) f.income_x = Number(incomeX[1]);
+  if (f.lease_months != null && f.lease_months > 60) delete f.lease_months;
 
   if (looksUnavailable(f.description) || looksUnavailable(pageTitle) || looksUnavailable(body.slice(0, 5000))) f.stage = 'unavailable';
 

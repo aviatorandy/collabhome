@@ -27,6 +27,7 @@ export const KEY_AMENITIES = [
   { key: 'heat', group: 'included', label: 'Heat & hot water', icon: '🔥', yes: 'Heat & hot water included', no: 'Heat not included', yesAlso: ['All utilities included'] },
   { key: 'gas', group: 'included', label: 'Gas', icon: '🍳', yes: 'Gas included', no: 'Gas not included', yesAlso: ['All utilities included'] },
   { key: 'electric', group: 'included', label: 'Electric', icon: '💡', yes: 'Electric included', no: 'Electric not included', yesAlso: ['All utilities included'] },
+  { key: 'guarantor', group: 'requirements', label: 'Guarantor OK', icon: '🤝', yes: 'Guarantor accepted', no: 'No guarantors' },
   { key: 'internet', group: 'included', label: 'Internet', icon: '📶', yes: 'Internet included', no: 'Internet not included', yesAlso: ['All utilities included'] },
 ];
 const KA = Object.fromEntries(KEY_AMENITIES.map((a) => [a.key, a]));
@@ -66,6 +67,32 @@ export function looksUnavailable(text) {
   return t.length < 40 && /^(not available|unavailable|none available)\b/i.test(t);
 }
 
+// "Available" is free text: "Now", "Jan 15", "2/1", "2027-02-01". Returns YYYYMMDD or null.
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+export const dayNum = (d) => d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+export function availableDay(text, today = new Date()) {
+  const t = String(text || '').trim().toLowerCase();
+  if (!t) return null;
+  if (/\b(now|immediate(ly)?|today|asap|vacant)\b/.test(t)) return dayNum(today);
+  let y, m, d;
+  let x = t.match(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/);
+  if (x) [y, m, d] = [+x[1], +x[2], +x[3]];
+  else if ((x = t.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/))) [m, d, y] = [+x[1], +x[2], x[3] ? +x[3] : null];
+  else if ((x = t.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?/))) [m, d, y] = [MONTHS.indexOf(x[1]) + 1, +x[2], x[3] ? +x[3] : null];
+  else return null;
+  if (y != null && y < 100) y += 2000;
+  if (!(m >= 1 && m <= 12 && d >= 1 && d <= 31)) return null;
+  if (y == null) {
+    // No year: the next time that date comes around (allowing for listings a few weeks stale).
+    y = today.getFullYear();
+    if (new Date(y, m - 1, d) < new Date(today.getFullYear(), today.getMonth(), today.getDate() - 45)) y += 1;
+  }
+  return y * 10000 + m * 100 + d;
+}
+const fmtDay = (n) => new Date(Math.floor(n / 10000), Math.floor(n / 100) % 100 - 1, n % 100).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+const money = (v) => `$${Math.round(v).toLocaleString()}`;
+export const INCOME_X_DEFAULT = 40; // NYC landlords usually want 40x monthly rent per year
+
 export const CRITERIA = [
   { key: 'price', label: 'Low price', kind: 'num', dir: -1, get: (l) => l.price, must: 'Max $/mo', fmt: (v) => `$${Math.round(v).toLocaleString()}` },
   { key: 'sqft', label: 'More space', kind: 'num', dir: 1, get: (l) => l.sqft, must: 'Min sq ft', fmt: (v) => `${Math.round(v).toLocaleString()} ft²` },
@@ -74,6 +101,10 @@ export const CRITERIA = [
   { key: 'ppsf', label: 'Value ($/ft²)', kind: 'num', dir: -1, get: (l) => (l.price && l.sqft ? l.price / l.sqft : null), must: 'Max $/ft²', fmt: (v) => `$${v.toFixed(2)}/ft²` },
   // max_occupants 0 = no limit (N/A)
   { key: 'people', label: 'Max people allowed', kind: 'num', dir: 1, get: (l) => (l.max_occupants === 0 ? 99 : l.max_occupants ?? null), must: 'Our group size', fmt: (v) => (v >= 99 ? 'No limit' : `${v} ${v === 1 ? 'person' : 'people'}`), failText: (v, need) => `Max ${v} ${v === 1 ? 'person' : 'people'} (we're ${need})` },
+  { key: 'income', label: 'Income needed', kind: 'num', dir: -1, get: (l) => (l.price ? l.price * (l.income_x || INCOME_X_DEFAULT) : null), must: 'Our combined yearly income', fmt: money, failText: (v, have) => `Needs ${money(v)}/yr income (we have ${money(have)})` },
+  { key: 'movein', label: 'Available by our move-in date', kind: 'num', dir: -1, get: (l) => availableDay(l.available), must: 'Our move-in date', fmt: fmtDay, failText: (v, want) => `Available ${fmtDay(v)} (we move ${fmtDay(want)})` },
+  { key: 'lease', label: 'Lease length', kind: 'num', dir: -1, get: (l) => l.lease_months ?? null, must: 'Max months', fmt: (v) => (v === 0 ? 'Month-to-month' : `${v} mo`), failText: (v, max) => `${v}-month lease (max ${max})` },
+  { key: 'move_in', label: 'Move-in cost', kind: 'num', dir: -1, get: (l) => l.move_in_cost ?? null, must: 'Max $ upfront', fmt: money, failText: (v, max) => `${money(v)} to move in (max ${money(max)})` },
   { key: 'rating', label: 'Our star reviews', kind: 'num', dir: 1, get: avgRating, must: 'Min stars', fmt: (v) => `${v.toFixed(1)}★` },
   { key: 'dogs', label: 'Dogs allowed', kind: 'bool', get: amenity('dogs') },
   { key: 'cats', label: 'Cats allowed', kind: 'bool', get: amenity('cats') },
@@ -86,6 +117,7 @@ export const CRITERIA = [
   { key: 'elevator', label: 'Elevator', kind: 'bool', get: amenity('elevator') },
   { key: 'gym', label: 'Gym', kind: 'bool', get: amenity('gym') },
   { key: 'parking', label: 'Parking', kind: 'bool', get: amenity('parking') },
+  { key: 'guarantor', label: 'Guarantor accepted', kind: 'bool', get: amenity('guarantor') },
   { key: 'heat', label: 'Heat & hot water included', kind: 'bool', get: amenity('heat') },
   { key: 'electric', label: 'Electric included', kind: 'bool', get: amenity('electric') },
 ];

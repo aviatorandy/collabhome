@@ -90,3 +90,11 @@ test('all utilities included counts for each utility', () => {
   assert.equal(amenityState(l, 'internet'), true);
   assert.deepEqual(setAmenities(l.amenities, { internet: false }).sort(), ['Electric included', 'Gas included', 'Heat & hot water included', 'Internet not included']);
 });
+
+test('income, move-in date and lease must-haves give readable reasons', () => {
+  const crit = { income: { must: true, value: 80000 }, movein: { must: true, value: 20270115 }, lease: { must: true, value: 12 } };
+  const r = fitScore(L(1, { price: 2300, available: '2027-02-01', lease_months: 24 }), crit, []);
+  assert.deepEqual(r.fails, ['Needs $92,000/yr income (we have $80,000)', 'Available Feb 1, 2027 (we move Jan 15, 2027)', '24-month lease (max 12)']);
+  const ok = fitScore(L(2, { price: 1800, income_x: 40, available: '2027-01-01', lease_months: 12 }), crit, []);
+  assert.deepEqual(ok.fails, []);
+});

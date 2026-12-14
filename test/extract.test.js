@@ -90,3 +90,12 @@ test('utilities included are picked up from listing text', () => {
   assert.ok(a.includes('Heat & hot water included'));
   assert.ok(a.includes('Internet included'));
 });
+
+test('lease, application fee, income rule and guarantor policy are read from text', () => {
+  const f = extractListing({ text: '12-month lease. Application fee: $20. Applicants must earn 40x the rent. Guarantors accepted.' }).fields;
+  assert.equal(f.lease_months, 12);
+  assert.equal(f.app_fee, 20);
+  assert.equal(f.income_x, 40);
+  assert.ok(f.amenities.includes('Guarantor accepted'));
+  assert.equal(extractListing({ text: 'Month-to-month available. No guarantors.' }).fields.lease_months, 0);
+});

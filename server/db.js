@@ -7,10 +7,11 @@ export const LISTING_FIELDS = [
   'title', 'address', 'unit', 'neighborhood', 'price', 'beds', 'baths', 'sqft',
   'url', 'image', 'source', 'description', 'available', 'no_fee', 'amenities', 'custom',
   'stage', 'tour_at', 'tour_note', 'max_occupants',
+  'lease_months', 'move_in_cost', 'app_fee', 'income_x',
 ];
 export const STAGES = ['interested', 'tour_requested', 'tour_scheduled', 'toured', 'applied', 'signed', 'passed', 'unavailable'];
 const JSON_FIELDS = new Set(['amenities', 'custom', 'autofilled']);
-const NUM_FIELDS = new Set(['price', 'beds', 'baths', 'sqft', 'max_occupants']);
+const NUM_FIELDS = new Set(['price', 'beds', 'baths', 'sqft', 'max_occupants', 'lease_months', 'move_in_cost', 'app_fee', 'income_x']);
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS boards (
@@ -83,6 +84,10 @@ const SCHEMA = `
   ALTER TABLE boards ADD COLUMN IF NOT EXISTS fields JSONB NOT NULL DEFAULT '[]';
   ALTER TABLE listings ADD COLUMN IF NOT EXISTS extra JSONB NOT NULL DEFAULT '{}';
   ALTER TABLE listings ADD COLUMN IF NOT EXISTS max_occupants INTEGER;
+  ALTER TABLE listings ADD COLUMN IF NOT EXISTS lease_months INTEGER;
+  ALTER TABLE listings ADD COLUMN IF NOT EXISTS move_in_cost INTEGER;
+  ALTER TABLE listings ADD COLUMN IF NOT EXISTS app_fee INTEGER;
+  ALTER TABLE listings ADD COLUMN IF NOT EXISTS income_x REAL;
   -- v6: the photo link entered when a place is created is a real photo (counts toward the 2).
   INSERT INTO photos (listing_id, "user", url, created_at)
     SELECT l.id, l.added_by, l.image, l.created_at FROM listings l

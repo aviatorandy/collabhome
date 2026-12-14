@@ -1,5 +1,5 @@
 // CollabHome client: plain DOM, no build step.
-import { CRITERIA, KEY_AMENITIES, amenityState, setAmenities, rankListings, looksUnavailable } from './score.js';
+import { CRITERIA, KEY_AMENITIES, amenityState, setAmenities, rankListings, looksUnavailable, INCOME_X_DEFAULT, dayNum } from './score.js';
 
 // ---------- tiny helpers ----------
 function h(tag, attrs = {}, ...kids) {
@@ -144,12 +144,17 @@ function renderHome() {
 // Serverless hosts can't hold live connections, so open tabs poll a tiny
 // version number and only refetch the board when it changes.
 let pollTimer = null;
+let seenBuild = null;
 function startPolling() {
   clearInterval(pollTimer);
   pollTimer = setInterval(async () => {
     if (document.hidden || !state.boardId) return;
     try {
-      const { version } = await api('GET', `/api/boards/${state.boardId}/version`);
+      const { version, build } = await api('GET', `/api/boards/${state.boardId}/version`);
+      // A new version of the app was deployed: reload so nobody keeps using old screens.
+      // Wait until no form or panel is open so nothing being typed is lost.
+      if (build && seenBuild && build !== seenBuild && !openModal) { location.reload(); return; }
+      seenBuild ||= build;
       if (version !== state.version) await refresh();
     } catch { /* offline for a moment; try again next tick */ }
   }, 4000);
@@ -382,7 +387,9 @@ function amenityPicker(list, onChange) {
   return h('div', {},
     grid(KEY_AMENITIES.filter((a) => !a.group)),
     h('div', { class: 'amen-sub' }, 'Included in rent'),
-    grid(KEY_AMENITIES.filter((a) => a.group === 'included')));
+    grid(KEY_AMENITIES.filter((a) => a.group === 'included')),
+    h('div', { class: 'amen-sub' }, 'Requirements'),
+    grid(KEY_AMENITIES.filter((a) => a.group === 'requirements')));
 }
 const KEY_LABELS = new Set(KEY_AMENITIES.flatMap((a) => [a.yes, a.no, ...(a.yesAlso || []), ...(a.noAlso || [])]).map((x) => x.toLowerCase()));
 const otherAmenities = (list) => (list || []).filter((x) => !KEY_LABELS.has(x.toLowerCase()));
@@ -546,7 +553,17 @@ function showCriteria() {
     type: 'number', min: 1, max: 20, step: 1, class: 'thresh', placeholder: 'e.g. 2', value: draft.people?.value ?? '',
     oninput: (e) => { const n = Math.round(Number(e.target.value)); if (e.target.value === '' || !(n >= 1)) delete draft.people; else draft.people = { weight: 0, must: true, value: n }; },
   });
-  const draw = () => rowsEl.replaceChildren(...CRITERIA.filter((c) => c.key !== 'people').map((c) => {
+  const income = h('input', {
+    type: 'number', min: 0, step: 1000, class: 'thresh', placeholder: 'e.g. 120000', value: draft.income?.value ?? '',
+    oninput: (e) => { const n = Math.round(Number(e.target.value)); if (!(n > 0)) delete draft.income; else draft.income = { weight: 0, must: true, value: n }; },
+  });
+  const ymd = (n) => (n ? `${Math.floor(n / 10000)}-${String(Math.floor(n / 100) % 100).padStart(2, '0')}-${String(n % 100).padStart(2, '0')}` : '');
+  const movein = h('input', {
+    type: 'date', class: 'thresh', value: ymd(draft.movein?.value),
+    onchange: (e) => { const [y, m, d] = e.target.value.split('-').map(Number); if (!y) delete draft.movein; else draft.movein = { weight: 0, must: true, value: dayNum(new Date(y, m - 1, d)) }; },
+  });
+  const ABOUT = new Set(['people', 'income', 'movein']);
+  const draw = () => rowsEl.replaceChildren(...CRITERIA.filter((c) => !ABOUT.has(c.key)).map((c) => {
     const cfg = (draft[c.key] ||= { weight: 0, must: false, value: null });
     const seg = h('div', { class: 'seg' }, WEIGHTS.map(([w, label]) => h('button', {
       type: 'button', class: cfg.weight === w ? 'on' : '', onclick: () => { cfg.weight = w; draw(); },
@@ -570,9 +587,14 @@ function showCriteria() {
   showModal([
     h('h2', {}, '🎯 What matters to us?'),
     h('p', { class: 'muted small' }, 'Shared by everyone on the board. Weights score each place 0–100. Must-haves move places that fail them to Ruled out, with the reason (e.g. “No pets”). Unknown details count as neutral and get a “Check” tag, so set them on each place.'),
-    h('div', { class: 'crit household' + (draft.people ? ' active' : '') },
-      h('div', { class: 'crit-name' }, '👥 People in our household'), household,
-      h('span', { class: 'small muted' }, 'Places that allow fewer people move to Ruled out.')),
+    h('div', { class: 'about-us' },
+      h('h4', {}, 'About us'),
+      h('div', { class: 'crit household' }, h('div', { class: 'crit-name' }, '👥 People in our household'), household,
+        h('span', { class: 'small muted' }, 'Places that allow fewer people are ruled out.')),
+      h('div', { class: 'crit household' }, h('div', { class: 'crit-name' }, '💵 Combined yearly income'), income,
+        h('span', { class: 'small muted' }, `Ruled out if rent × ${INCOME_X_DEFAULT} (or the listing’s rule) is more.`)),
+      h('div', { class: 'crit household' }, h('div', { class: 'crit-name' }, '📅 Our move-in date'), movein,
+        h('span', { class: 'small muted' }, 'Ruled out if available later than this.'))),
     rowsEl,
     h('div', { class: 'row', style: 'margin-top:14px;justify-content:flex-end' }, h('button', { onclick: closeModal }, 'Cancel'), h('button', { class: 'primary', onclick: save }, 'Save criteria')),
   ]).classList.add('wide');
@@ -926,6 +948,10 @@ const FIELD_DEFS = [
   ['baths', 'Baths', 'number'],
   ['sqft', 'Sq ft', 'number'],
   ['max_occupants', 'Max people allowed', 'people'],
+  ['lease_months', 'Lease length', 'lease'],
+  ['move_in_cost', 'Move-in cost ($ upfront)', 'number', null, 'First month + deposit + broker fee'],
+  ['app_fee', 'Application fee ($)', 'number'],
+  ['income_x', 'Income required (× rent)', 'number', null, `Usually ${INCOME_X_DEFAULT} in NYC`],
   ['no_fee', 'Broker fee', 'fee'],
   ['url', 'Listing link', 'url', 'full'],
   ['image', 'Photo URL', 'url', 'full'],
@@ -937,7 +963,7 @@ function listingForm(l = {}, { highlight = [], save = null, reopen = null } = {}
   const editField = async (f) => { if (save) await save(el.read()); showFieldEditor(f, reopen); };
   const inputs = {};
   const auto = new Set(highlight);
-  const fields = FIELD_DEFS.map(([key, label, type, span]) => {
+  const fields = FIELD_DEFS.map(([key, label, type, span, hint]) => {
     let input;
     if (type === 'textarea') input = h('textarea', { rows: 3 }, l[key] || '');
     else if (type === 'fee') {
@@ -946,7 +972,10 @@ function listingForm(l = {}, { highlight = [], save = null, reopen = null } = {}
     } else if (type === 'people') {
       input = h('select', {}, [['', 'Unknown'], ['0', 'No limit (N/A)'], ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => [String(n), `${n} ${n === 1 ? 'person' : 'people'}`])]
         .map(([v, t]) => h('option', { value: v, selected: String(l[key] ?? '') === v }, t)));
-    } else input = h('input', { type, value: l[key] ?? '', step: type === 'number' ? 'any' : null });
+    } else if (type === 'lease') {
+      input = h('select', {}, [['', 'Unknown'], ['0', 'Month-to-month'], ...[6, 12, 13, 18, 24, 36].map((n) => [String(n), `${n} months`])]
+        .map(([v, t]) => h('option', { value: v, selected: String(l[key] ?? '') === v }, t)));
+    } else input = h('input', { type, value: l[key] ?? '', step: type === 'number' ? 'any' : null, placeholder: hint || null });
     inputs[key] = input;
     return h('label', { class: [span, auto.has(key) ? 'auto' : ''].filter(Boolean).join(' ') }, label, auto.has(key) ? h('span', { class: 'auto-tag' }, 'AUTO') : null, input);
   });
@@ -1083,6 +1112,10 @@ function openDetail(id, { edit = false } = {}) {
       ['Price per ft²', l.price && l.sqft ? `$${(l.price / l.sqft).toFixed(2)}` : null],
       ['Broker fee', l.no_fee === true ? 'No fee' : l.no_fee === false ? 'Yes' : null],
       ['Available', l.available],
+      ['Lease', l.lease_months === 0 ? 'Month-to-month' : l.lease_months ? `${l.lease_months} months` : null],
+      ['Move-in cost', l.move_in_cost ? fmtMoney(l.move_in_cost) : null],
+      ['Application fee', l.app_fee != null ? fmtMoney(l.app_fee) : null],
+      ['Income needed', l.price ? `${fmtMoney(l.price * (l.income_x || INCOME_X_DEFAULT))}/yr (${l.income_x || INCOME_X_DEFAULT}× rent${l.income_x ? '' : ', typical'})` : null],
       ['Max people', l.max_occupants === 0 ? 'No limit' : l.max_occupants != null ? String(l.max_occupants) : null],
       ...boardFields().map((f) => [f.label, f.type === 'link' && safeUrl(l.extra?.[f.id]) ? h('a', { href: l.extra[f.id], target: '_blank', rel: 'noopener noreferrer' }, 'Open ↗') : (fmtExtra(f, l.extra?.[f.id]) || h('span', { class: 'muted' }, '—'))]),
       ...l.custom.map((c) => [c.key || 'Note', c.value]),
@@ -1186,4 +1219,6 @@ document.addEventListener('click', (e) => {
   const a = e.target.closest('a[href^="/"]');
   if (a && !e.metaKey && !e.ctrlKey && a.target !== '_blank') { e.preventDefault(); history.pushState({}, '', a.href); route(); }
 });
+// Old per-deployment links (collabhome-abc123-….vercel.app) are frozen in time; send them to the live site.
+if (/^collabhome-[a-z0-9-]+\.vercel\.app$/.test(location.hostname)) location.replace(`https://collabhome.vercel.app${location.pathname}${location.search}`);
 route();

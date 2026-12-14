@@ -55,7 +55,7 @@ export function createApp({ getStore, fetcher = fetchPage }) {
   app.get('/api/boards/:boardId/version', async (req, res) => {
     const v = await req.store.getVersion(req.params.boardId);
     if (v == null) return res.status(404).json({ error: 'Board not found' });
-    res.set('cache-control', 'no-store').json({ version: v });
+    res.set('cache-control', 'no-store').json({ version: v, build: process.env.VERCEL_GIT_COMMIT_SHA || process.env.VERCEL_DEPLOYMENT_ID || 'dev' });
   });
 
   app.patch('/api/boards/:boardId', loadBoard, async (req, res) => {
