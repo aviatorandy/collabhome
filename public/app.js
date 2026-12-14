@@ -612,6 +612,17 @@ function dupeNote(d, { onOpen, onKeep }) {
       h('button', { class: 'small', onclick: () => { box.remove(); onKeep?.(); } }, d.same ? 'Add anyway' : 'It’s a different unit')));
   return box;
 }
+// An import that matched a place already on the board.
+function openExisting(x) {
+  toast('Already on the board. Opened it instead of adding a copy.');
+  x.status === 'pending' ? openReview(x.id) : openDetail(x.id);
+}
+async function rejectImport(l) {
+  if (!confirm(`Reject ${placeName(l)}? It will be removed.`)) return;
+  await api('DELETE', `/api/listings/${l.id}`);
+  toast('Rejected');
+  await refresh();
+}
 // "🏢 Also in this building: #5A · #7C" (clickable)
 function buildingLine(l, { chip = false } = {}) {
   const dd = findDupes(l, state.listings);
@@ -620,6 +631,16 @@ function buildingLine(l, { chip = false } = {}) {
   const open = (x) => (e) => { e.stopPropagation(); e.preventDefault(); closeModal(); openDetail(x.id); };
   if (chip) return h('span', { class: 'chip', title: 'Other units you saved in this building', onclick: open(sibs[0]), style: 'cursor:pointer' }, `🏢 Also ${sibs.map(unitLabel).join(', ')}`);
   return h('div', { class: 'small muted', style: 'margin-top:6px' }, '🏢 Also in this building: ', ...sibs.flatMap((x, i) => [i ? ' · ' : '', h('a', { href: '#', onclick: open(x) }, `${unitLabel(x)}${x.price ? ` (${fmtMoney(x.price)})` : ''}`)]));
+}
+
+// On an import waiting for approval: "⚠ Duplicate" or "⚠ Maybe a duplicate".
+function dupeChip(l) {
+  const d = findDupes(l, state.listings);
+  // Two pending copies: flag only the newer one.
+  const older = (x) => x && (x.status !== 'pending' || new Date(x.created_at) < new Date(l.created_at) || (x.created_at === l.created_at && x.id < l.id));
+  if (older(d.same)) return h('span', { class: 'chip bad', title: `${placeName(d.same)} is already ${d.same.status === 'pending' ? 'waiting here' : 'on the board'}` }, `⚠ Duplicate`);
+  if (d.maybes.some(older)) return h('span', { class: 'chip warn', title: 'Same address, unit unknown. Open Review to compare.' }, '⚠ Maybe a duplicate');
+  return null;
 }
 
 // "Added by Andy · 3d ago · Tour requested by Dana · 1h ago"
@@ -833,6 +854,7 @@ function card(l, { rank, info, draggable, isNew, pending: isPending }) {
         l.transit ? h('span', { class: 'chip', title: 'Nearest subway, from the listing' }, `🚇 ${l.transit}${l.transit_min ? ` · ${l.transit_min} min` : ''}`) : null,
         ...petChips(l),
         info && !info.match && info.ups.length && info.waitingOn.length ? h('span', { class: 'chip' }, `Waiting on ${info.waitingOn.join(', ')}`) : null,
+        isPending ? dupeChip(l) : null,
         isPending ? h('span', { class: 'chip warn' }, 'Needs approval') : null,
         isNew ? h('span', { class: 'chip warn' }, 'Not ranked yet') : null,
         l.no_fee === true ? h('span', { class: 'chip good' }, 'No fee') : l.no_fee === false ? h('span', { class: 'chip warn' }, 'Broker fee') : null,
@@ -840,7 +862,9 @@ function card(l, { rank, info, draggable, isNew, pending: isPending }) {
         l.source ? h('span', { class: 'chip' }, l.source) : null),
       trail(l) ? h('div', { class: 'trail' }, trail(l)) : null),
     h('div', { class: 'side' },
-      isPending ? h('button', { class: 'primary', onclick: (e) => { e.stopPropagation(); openReview(l.id); } }, 'Review') : voteButtons(l),
+      isPending ? h('div', { class: 'review-btns' },
+        h('button', { class: 'primary', onclick: (e) => { e.stopPropagation(); openReview(l.id); } }, 'Review'),
+        h('button', { class: 'small ghost danger', onclick: (e) => { e.stopPropagation(); rejectImport(l); } }, '✕ Reject')) : voteButtons(l),
       !isPending ? h('div', { class: 'small muted' },
         avgRating ? h('span', { class: 'stars', title: `${avgRating.toFixed(1)} from ${l.reviews.length} review(s)` }, stars(avgRating)) : null,
         avgRating ? ` ${l.reviews.length}  ` : '',
@@ -1108,6 +1132,7 @@ async function handleImportHash() {
   try {
     const l = await api('POST', `/api/boards/${state.boardId}/import`, { capture });
     await refresh();
+    if (l.duplicate) return openExisting(l.existing);
     openReview(l.id);
   } catch (e) {
     toast(e.message);
@@ -1328,6 +1353,7 @@ function showAdd(prefill = '') {
     go.textContent = { text: 'Autofill from pasted page', link: 'Autofill from link', address: 'Add by address', photos: 'Add with photos', empty: 'Add' }[r.kind];
   };
   const finish = async (listing, review) => {
+    if (listing.duplicate) { listing = listing.existing; review = listing.status === 'pending'; toast('Already on the board. Opened it instead of adding a copy.'); }
     if (photos.length) { status.replaceChildren(h('p', { class: 'muted small' }, `Uploading ${photos.length} photo(s)…`)); await uploadPhotos(listing.id, photos); }
     closeModal();
     await refresh();

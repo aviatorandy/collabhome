@@ -123,3 +123,20 @@ test('finds prefixed database URLs from the Vercel Neon integration', async () =
   assert.equal(databaseUrl({ DATABASE_URL_UNPOOLED: 'pg://d' }), null);
 });
 
+
+test('importing the same unit again opens the existing place instead of copying it', async (t) => {
+  const page = { html: '<title>10 Montieth St #G47 in Bushwick, Brooklyn | StreetEasy</title><meta name="description" content="$2,840 studio 1 bath">', finalUrl: 'https://streeteasy.com/a' };
+  const { server, call } = await start(async () => page);
+  t.after(() => server.close());
+  const board = (await call('POST', '/api/boards', { name: 'Dupes' })).body;
+  const first = await call('POST', `/api/boards/${board.id}/import`, { url: 'https://streeteasy.com/a' });
+  assert.equal(first.status, 201);
+  // Same unit through a different link (another site) is caught by address + unit.
+  page.finalUrl = 'https://renthop.com/b';
+  const again = await call('POST', `/api/boards/${board.id}/import`, { url: 'https://renthop.com/b' });
+  assert.equal(again.status, 200);
+  assert.equal(again.body.duplicate, true);
+  assert.equal(again.body.existing.id, first.body.id);
+  const state = (await call('GET', `/api/boards/${board.id}`)).body;
+  assert.equal(state.listings.length, 1);
+});

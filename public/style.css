@@ -435,3 +435,5 @@ main { max-width: 980px; margin: 0 auto; padding: 8px 18px 60px; }
 .new-what { font-size: 12px; font-weight: 600; color: #d61f6f; margin-top: 2px; }
 .crit-hint { grid-column: 2 / -1; margin-top: -4px; }
 .note.dupe { margin: 10px 0; }
+.review-btns { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+@media (max-width: 640px) { .review-btns { flex-direction: row; } }

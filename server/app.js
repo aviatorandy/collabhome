@@ -3,6 +3,7 @@ import { createDemoBoard } from './demo.js';
 import { extractListing, htmlToParts, sourceFromUrl, printedPage } from './extract.js';
 import { fetchPage, FetchError } from './fetcher.js';
 import { MAX_PHOTOS, ROLES } from './db.js';
+import { findDupes } from '../public/dedupe.js';
 import { sendLoginEmail, mailConfigured } from './mail.js';
 
 // `getStore` returns a Promise<Store>; created lazily so a serverless cold
@@ -282,6 +283,10 @@ export function createApp({ getStore, fetcher = fetchPage }) {
     const { fields, autofilled } = extractListing(parts);
     if (url && !fields.url && /^https?:/i.test(url)) { fields.url = url; fields.source = sourceFromUrl(url); }
     if (!autofilled.length) note = `${note} We could not find any listing details, so fill them in below.`;
+    // Same link, or same address and unit, already on the board: don't make a copy.
+    const existing = await req.store.q('SELECT id, url, address, title, unit, status FROM listings WHERE board_id = $1', [req.board.id]);
+    const same = findDupes(fields, existing, { exceptId: null }).same;
+    if (same) return res.json({ duplicate: true, existing: same });
     const listing = await req.store.createListing(req.board.id, fields, { status: 'pending', addedBy: req.user, autofilled, importNote: note });
     const photoUrls = [fields.image, ...(parts.images || [])].filter(Boolean);
     if (photoUrls.length) await req.store.addPhotoUrls(listing.id, req.user, photoUrls);
