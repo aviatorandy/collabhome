@@ -242,7 +242,7 @@ function render() {
       h('span', { class: 'spacer' }),
       h('button', { class: 'pill hide-sm', onclick: showCriteria }, '🎯 criteria'),
       h('button', { class: 'pill', onclick: shareBoard }, '🔗 invite'),
-      h('button', { class: 'pill hide-sm', onclick: showBookmarklet }, '🔖 import'),
+      h('button', { class: 'pill hide-sm', onclick: showBookmarklet }, '🔖 import button'),
       h('button', { class: 'primary pill', onclick: () => showAdd() }, '+ add place'),
     )),
     h('main', {}, tabEl, renderTab()),
@@ -648,7 +648,7 @@ function showBookmarklet() {
       h('li', {}, 'Drag this button to your bookmarks bar: ', h('a', { class: 'bookmarklet', href: bookmarkletCode(), onclick: (e) => { e.preventDefault(); toast('Drag it to your bookmarks bar instead of clicking'); } }, '＋ CollabHome')),
       h('li', {}, 'Open any listing (StreetEasy, Apartments.com, Zillow, Craigslist…).'),
       h('li', {}, 'Click the bookmark. This board opens with the details filled in for you to approve.')),
-    h('p', { class: 'muted small' }, 'The bookmark is tied to this board. On a phone, use “+ Add place” and paste the page text instead.'),
+    h('p', { class: 'muted small' }, 'The bookmark is tied to this board. It’s a one-time setup on a computer. On a phone, use “+ Add place” → 📄 Import a PDF (Share → Print → Save as PDF on the listing).'),
     h('div', { class: 'row', style: 'justify-content:flex-end' }, h('button', { onclick: closeModal }, 'Close')),
   ]);
 }
