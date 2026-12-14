@@ -105,6 +105,7 @@ export const CRITERIA = [
   { key: 'movein', label: 'Available by our move-in date', kind: 'num', dir: -1, get: (l) => availableDay(l.available), must: 'Our move-in date', fmt: fmtDay, failText: (v, want) => `Available ${fmtDay(v)} (we move ${fmtDay(want)})` },
   { key: 'lease', label: 'Lease length', kind: 'num', dir: -1, get: (l) => l.lease_months ?? null, must: 'Max months', fmt: (v) => (v === 0 ? 'Month-to-month' : `${v} mo`), failText: (v, max) => `${v}-month lease (max ${max})` },
   { key: 'move_in', label: 'Move-in cost', kind: 'num', dir: -1, get: (l) => l.move_in_cost ?? null, must: 'Max $ upfront', fmt: money, failText: (v, max) => `${money(v)} to move in (max ${money(max)})` },
+  { key: 'subway', label: 'Close to subway', kind: 'num', dir: -1, get: (l) => l.transit_min ?? null, must: 'Max walk (min)', fmt: (v) => `${v} min walk`, failText: (v, max) => `${v} min to subway (max ${max})` },
   { key: 'rating', label: 'Our star reviews', kind: 'num', dir: 1, get: avgRating, must: 'Min stars', fmt: (v) => `${v.toFixed(1)}★` },
   { key: 'dogs', label: 'Dogs allowed', kind: 'bool', get: amenity('dogs') },
   { key: 'cats', label: 'Cats allowed', kind: 'bool', get: amenity('cats') },

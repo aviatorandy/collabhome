@@ -274,6 +274,50 @@ export function printedPage(text) {
   return { title: title || null, url, text: body };
 }
 
+// Nearest subway/train stop from the listing's "Transportation" / "Nearby
+// transit" section, e.g. Apartments.com "Morgan Avenue (L)  4 min walk  0.2 mi"
+// or StreetEasy "L / Morgan Av / 0.22 miles". Returns { transit, transit_min }.
+const LINE_TOKEN = /^(?:[A-Z]|[1-7]|SIR|PATH|LIRR)$/;
+export function transitFrom(text) {
+  const t = String(text || '');
+  const head = t.search(/\b(?:transportation|nearby (?:transit|stations?|subways?)|transit \/ subway|subway stations?|public transit|transit)\b/i);
+  if (head < 0) return {};
+  let win = t.slice(head, head + 2500);
+  const stop = win.slice(20).search(/\b(?:commuter rail|airports?|shopping centers?|parks and recreation|points of interest|military bases?|colleges|schools)\b/i);
+  if (stop >= 0) win = win.slice(0, stop + 20);
+  const lines = win.split(/\n+/).map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  let best = null;
+  lines.forEach((line, i) => {
+    if (/\bdrive\b/i.test(line)) return;
+    const mi = line.match(/(\d*\.?\d+)\s*(?:mi|miles?)\b/i);
+    const walk = line.match(/(\d{1,2})\s*min(?:ute)?s?\.?\s*walk|walk\s*:?\s*(\d{1,2})\s*min/i);
+    if (!mi && !walk) return;
+    const min = walk ? Number(walk[1] || walk[2]) : Math.max(1, Math.round(Number(mi[1]) * 20));
+    if (!(min > 0 && min <= 60)) return;
+    // Name: this line before the distance, or the nearest line above that has words.
+    let name = line.slice(0, (walk || mi).index).replace(/[\t|•·,-]+$/g, '').trim();
+    let lineNames = (name.match(/\(([A-Z0-9, /]+)\)/) || [])[1] || '';
+    name = name.replace(/\([^)]*\)/g, '').trim();
+    for (let j = i - 1; j >= Math.max(0, i - 3); j--) {
+      const up = lines[j];
+      if (/(?:mi|miles?|min)\b/i.test(up) || /^(?:transportation|transit|nearby|distance|walk)/i.test(up)) break;
+      if (up.split(/[ ,]+/).every((x) => LINE_TOKEN.test(x))) { lineNames ||= up; continue; }
+      if (!name) { name = up.replace(/\([^)]*\)/g, '').trim(); lineNames ||= (up.match(/\(([A-Z0-9, /]+)\)/) || [])[1] || ''; }
+    }
+    const tail = name.split(' ');
+    const front = [];
+    while (tail.length > 1 && LINE_TOKEN.test(tail[0])) front.push(tail.shift());
+    const end = [];
+    while (tail.length > 1 && LINE_TOKEN.test(tail[tail.length - 1])) end.unshift(tail.pop());
+    lineNames ||= [...front, ...end].join(' ');
+    name = tail.join(' ').replace(/\s*-?\s*(?:station|stop)$/i, '').trim();
+    if (!name || name.length > 60 || !/[a-z]/i.test(name) || /^(?:walk|distance|transit|subway)/i.test(name)) return;
+    const linesTxt = lineNames.replace(/[\s,/]+/g, ' ').trim();
+    if (!best || min < best.transit_min) best = { transit: linesTxt ? `${linesTxt} · ${name}` : name, transit_min: min };
+  });
+  return best || {};
+}
+
 export function extractListing(parts) {
   const meta = Object.fromEntries(Object.entries(parts.meta || {}).map(([k, v]) => [k.toLowerCase(), v]));
   const url = parts.url || meta['og:url'] || null;
@@ -337,6 +381,8 @@ export function extractListing(parts) {
   const incomeX = terms.match(/\b(\d{2})\s?x\s*(?:the\s+)?(?:monthly\s+)?rent\b/i);
   if (incomeX && +incomeX[1] >= 20 && +incomeX[1] <= 100) f.income_x = Number(incomeX[1]);
   if (f.lease_months != null && f.lease_months > 60) delete f.lease_months;
+  const tr = transitFrom(body);
+  if (tr.transit) Object.assign(f, tr);
 
   if (looksUnavailable(f.description) || looksUnavailable(pageTitle) || looksUnavailable(body.slice(0, 5000))) f.stage = 'unavailable';
 

@@ -11,10 +11,11 @@ export const LISTING_FIELDS = [
   'url', 'image', 'source', 'description', 'available', 'no_fee', 'amenities', 'custom',
   'stage', 'tour_at', 'tour_note', 'max_occupants',
   'lease_months', 'move_in_cost', 'app_fee', 'income_x', 'out_reason',
+  'transit', 'transit_min',
 ];
 export const STAGES = ['interested', 'tour_requested', 'tour_scheduled', 'toured', 'applied', 'approved', 'signed', 'passed', 'unavailable'];
 const JSON_FIELDS = new Set(['amenities', 'custom', 'autofilled']);
-const NUM_FIELDS = new Set(['price', 'beds', 'baths', 'sqft', 'max_occupants', 'lease_months', 'move_in_cost', 'app_fee', 'income_x']);
+const NUM_FIELDS = new Set(['price', 'beds', 'baths', 'sqft', 'max_occupants', 'lease_months', 'move_in_cost', 'app_fee', 'income_x', 'transit_min']);
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS boards (
@@ -143,6 +144,9 @@ const SCHEMA = `
   -- v9: who moved a place to its current stage, and when
   ALTER TABLE listings ADD COLUMN IF NOT EXISTS stage_by TEXT;
   ALTER TABLE listings ADD COLUMN IF NOT EXISTS stage_at TIMESTAMPTZ;
+  -- v10: nearest subway stop and walk minutes
+  ALTER TABLE listings ADD COLUMN IF NOT EXISTS transit TEXT;
+  ALTER TABLE listings ADD COLUMN IF NOT EXISTS transit_min INTEGER;
 `;
 
 // Application documents each person can tick off.
@@ -214,7 +218,8 @@ function cleanValue(field, v) {
   if (v === '' || v === null) return null;
   if (NUM_FIELDS.has(field)) {
     const n = Number(String(v).replace(/[^\d.]/g, ''));
-    return Number.isFinite(n) ? n : null;
+    if (!Number.isFinite(n)) return null;
+    return field === 'transit_min' ? Math.round(n) : n;
   }
   if (field === 'no_fee') return v === true || v === 'true' || v === 1 ? true : v === false || v === 'false' || v === 0 ? false : null;
   if (field === 'stage') return STAGES.includes(v) ? v : undefined;

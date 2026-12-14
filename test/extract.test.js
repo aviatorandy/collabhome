@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { extractListing, htmlToParts, fromText, printedPage } from '../server/extract.js';
+import { extractListing, htmlToParts, fromText, printedPage, transitFrom } from '../server/extract.js';
 
 const streeteasyLike = `<!doctype html><html><head>
 <title>123 Bedford Avenue #4B in Williamsburg, Brooklyn | StreetEasy</title>
@@ -159,4 +159,15 @@ The advertised rate of $2,900/month is the lowest available price, based on a 3 
   const { fields } = extractListing({ text });
   assert.equal(fields.price, 4810);
   assert.match(fields.description, /short-stay rate/);
+});
+
+test('nearest subway from the listing transit section', () => {
+  const apts = 'Transportation\nTransit / Subway\tDistance\nMorgan Avenue (L)\t4 min walk\t0.2 mi\nJefferson Street (L)\t9 min walk\t0.5 mi\nCommuter Rail\nAtlantic Terminal\t12 min drive\t3.1 mi';
+  assert.deepEqual(transitFrom(apts), { transit: 'L · Morgan Avenue', transit_min: 4 });
+  assert.deepEqual(transitFrom('Nearby transit\nJ M\nFlushing Av\n0.61 miles\nL\nMorgan Av\n0.22 miles'), { transit: 'L · Morgan Av', transit_min: 4 });
+  assert.deepEqual(transitFrom('Transit\nDelancey St-Essex St M J Z F 0.15 miles'), { transit: 'M J Z F · Delancey St-Essex St', transit_min: 3 });
+  assert.deepEqual(transitFrom('Steps from the park, 5 min walk to cafes.'), {});
+  const { fields } = extractListing({ url: 'https://www.apartments.com/x/', title: '206 Scholes St', text: '$3,450/mo 1 bed\n' + apts });
+  assert.equal(fields.transit, 'L · Morgan Avenue');
+  assert.equal(fields.transit_min, 4);
 });
