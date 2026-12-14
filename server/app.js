@@ -1,4 +1,5 @@
 import express from 'express';
+import { createDemoBoard } from './demo.js';
 import { extractListing, htmlToParts, sourceFromUrl, printedPage } from './extract.js';
 import { fetchPage, FetchError } from './fetcher.js';
 import { MAX_PHOTOS } from './db.js';
@@ -43,6 +44,12 @@ export function createApp({ getStore, fetcher = fetchPage }) {
   app.post('/api/boards', async (req, res) => {
     const board = await req.store.createBoard(req.body?.name);
     if (userOf(req)) await req.store.joinBoard(board.id, userOf(req));
+    res.status(201).json(board);
+  });
+
+  app.post('/api/demo', async (req, res) => {
+    const base = `${req.get('x-forwarded-proto') || req.protocol}://${req.get('host')}`;
+    const board = await createDemoBoard(req.store, base, userOf(req));
     res.status(201).json(board);
   });
 

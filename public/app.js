@@ -43,6 +43,7 @@ const me = {
   set name(v) { localStorage.setItem('ch:name', v); },
 };
 function rememberBoard(board) {
+  if (/^Example · /.test(board.name || '')) return;
   const list = JSON.parse(localStorage.getItem('ch:boards') || '[]').filter((b) => b.id !== board.id);
   list.unshift({ id: board.id, name: board.name });
   localStorage.setItem('ch:boards', JSON.stringify(list.slice(0, 12)));
@@ -120,7 +121,7 @@ function route() {
 
 // ---------- home ----------
 function renderHome() {
-  const name = h('input', { placeholder: 'Name your search, e.g. Brooklyn 2BR', maxlength: 500 });
+  const name = h('input', { placeholder: 'Name your search, e.g. Brooklyn 1BR', maxlength: 500, 'aria-label': 'Name your search' });
   const create = async () => {
     await ensureName();
     const v = name.value.trim();
@@ -130,23 +131,46 @@ function renderHome() {
     history.pushState({}, '', `/b/${b.id}`);
     route();
   };
+  const example = async (e) => {
+    e.preventDefault();
+    e.target.textContent = 'Opening…';
+    const b = await api('POST', '/api/demo', {});
+    history.pushState({}, '', `/b/${b.id}`);
+    route();
+  };
   name.addEventListener('keydown', (e) => { if (e.key === 'Enter') create(); });
-  const recent = JSON.parse(localStorage.getItem('ch:boards') || '[]');
+  const recent = JSON.parse(localStorage.getItem('ch:boards') || '[]').filter((b) => !isExample(b.name));
   const boardsBox = h('div', { class: 'home-boards' });
 
-  $app().replaceChildren(h('div', { class: 'hero-home' + (recent.length ? ' has-boards' : '') },
-    h('h1', {}, 'APTPILOT'),
-    h('p', { class: 'tagline' }, 'Your apartment search on autopilot.'),
-    recent.length ? null : h('p', { class: 'muted' }, 'Save listings from any site, let your must-haves sort them, and track every place from tour to keys. Solo or together.'),
+  const mini = (img, title, meta, badge, color) => h('div', { class: 'mini' },
+    h('div', { class: 'mini-img', style: `background-image:url(${img})` }, badge ? h('span', { class: 'mini-badge', style: `background:${color}` }, badge) : null),
+    h('div', {}, h('b', {}, title), h('div', { class: 'muted small' }, meta)));
+
+  $app().replaceChildren(h('div', { class: 'landing' },
+    h('div', { class: 'logo' }, 'aptpilot'),
+    h('section', { class: 'hero' },
+      h('div', { class: 'hero-copy' },
+        h('h1', {}, 'Your apartment search on autopilot.'),
+        h('p', { class: 'lede' }, 'Save listings from anywhere, automatically rank them by your must-haves, and track every apartment together.'),
+        h('div', { class: 'start' }, name, h('button', { class: 'primary pill', onclick: create }, 'Start a board →')),
+        h('a', { class: 'example-link', href: '#', onclick: example }, 'See an example board ↗')),
+      h('div', { class: 'hero-art', 'aria-hidden': 'true' },
+        mini('/demo/1.svg', '418 Bergen St', '$3,150 · 1 bd · Park Slope', '🗓 Tour Sat 11 AM', '#2563eb'),
+        mini('/demo/2.svg', '77 Clinton Ave', '$2,890 · 1 bd · Clinton Hill', '👀 Toured', '#7c3aed'),
+        mini('/demo/4.svg', '55 Wythe Ave', '$3,600 · 1 bd · Williamsburg', '📝 Applied', '#4338ca'),
+        h('div', { class: 'bubble b1' }, h('span', { class: 'avatar' }, 'J'), 'laundry in the unit!! 😍'),
+        h('div', { class: 'bubble b2 me' }, 'booking a tour for sat', h('span', { class: 'avatar me' }, 'S')))),
     boardsBox,
-    h('div', { class: 'new-board' },
-      recent.length ? h('h4', {}, 'Start another search') : null,
-      h('div', { class: 'row' }, name, h('button', { class: 'primary pill', onclick: create, style: 'white-space:nowrap' }, 'Start a board'))),
-    h('p', { class: 'how' }, ['🔗 Save', '🎯 Sort', '👍 Decide', '🔑 Move in'].map((t, i) => [i ? h('span', { class: 'how-arrow' }, '→') : null, h('span', {}, t)])),
-    h('p', { class: 'muted small install-tip' }, '📱 On iPhone: Share, then Add to Home Screen to use AptPilot like an app.'),
+    h('section', { class: 'explain' },
+      [['🔗', 'Save from anywhere', 'Paste a listing link from any rental site, or a PDF from your phone.'],
+        ['💘', 'Find your matches', 'Set your must-haves once. Every place gets ranked against them.'],
+        ['🔑', 'Get the keys', 'Track tours, applications and decisions together.']]
+        .map(([i, t, d]) => h('div', {}, h('div', { class: 'explain-i' }, i), h('b', {}, t), h('p', { class: 'muted small' }, d)))),
+    h('p', { class: 'muted small foot' }, '📱 On iPhone: Share → Add to Home Screen to use AptPilot like an app.'),
   ));
   if (recent.length) loadHomeBoards(recent, boardsBox);
 }
+const isExample = (n) => /^Example · /.test(n || '');
 
 function daysUntil(ymd) {
   if (!ymd) return null;
@@ -160,21 +184,20 @@ async function loadHomeBoards(recent, boardsBox) {
   const states = (await Promise.all(recent.map((b) => fetch(`/api/boards/${b.id}`, { headers: { 'x-user': encodeURIComponent(me.name) } })
     .then((r) => (r.ok ? r.json() : null)).catch(() => null)))).filter(Boolean);
   const now = Date.now();
-  const cards = states.map((s) => {
+  const icons = ['🏡', '🗽', '🌇', '🌳', '🏙', '🌉'];
+  const rows = states.map((s, i) => {
     const b = s.board;
     const live = s.listings.filter((l) => l.status === 'approved' && !['passed', 'unavailable'].includes(l.stage));
-    const tour = live.filter((l) => l.tour_at && new Date(l.tour_at).getTime() > now).sort((x, y) => new Date(x.tour_at) - new Date(y.tour_at))[0];
-    const days = daysUntil(b.criteria?.movein?.value);
-    return h('a', { class: 'home-board', href: `/b/${b.id}` },
-      h('div', { class: 'row', style: 'justify-content:space-between;align-items:center' },
-        h('b', { class: 'hb-name' }, b.name),
-        h('div', { class: 'members' }, s.members.map((m) => h('span', { class: 'avatar' + (m === me.name ? ' me' : ''), title: m }, m.slice(0, 1).toUpperCase())))),
-      h('div', { class: 'muted small', style: 'margin-top:6px' },
-        live.length ? `${live.length} place${live.length === 1 ? '' : 's'}` : 'No places yet',
-        tour ? ` · Tour ${fmtTour(tour.tour_at)}` : '',
-        days != null && days >= 0 ? ` · Move in ${days === 0 ? 'today' : `in ${days} day${days === 1 ? '' : 's'}`}` : ''));
+    const tours = live.filter((l) => l.tour_at && new Date(l.tour_at).getTime() > now).length;
+    const applied = live.filter((l) => ['applied', 'approved', 'signed'].includes(l.stage)).length;
+    const bits = [`${live.length} saved`, tours ? `${tours} tour${tours > 1 ? 's' : ''}` : null, applied ? `${applied} applied` : null].filter(Boolean);
+    return h('a', { class: 'board-row', href: `/b/${b.id}` },
+      h('span', { class: 'board-ico' }, icons[i % icons.length]),
+      h('b', { class: 'board-name-cell' }, b.name),
+      h('span', { class: 'muted small' }, bits.join(' · ')),
+      h('span', { class: 'board-go' }, '→'));
   });
-  boardsBox.replaceChildren(states.length ? h('h4', {}, 'Your searches') : null, ...cards);
+  boardsBox.replaceChildren(...(states.length ? [h('h4', {}, 'Your boards'), h('div', { class: 'board-rows' }, rows)] : []));
 }
 
 // ---------- rental documents ----------
@@ -242,8 +265,7 @@ async function loadBoard(id) {
     return;
   }
   rememberBoard(state.board);
-  await ensureName();
-  await joinBoard();
+  if (!isExample(state.board.name)) { await ensureName(); await joinBoard(); }
   await refresh();
   startPolling();
   handleImportHash();
@@ -320,7 +342,7 @@ function render() {
       h('button', { class: 'pill hide-sm', onclick: showBookmarklet }, '🔖 import button'),
       h('button', { class: 'primary pill', onclick: () => showAdd() }, '+ add place'),
     )),
-    h('main', {}, tabEl, renderTab()),
+    h('main', {}, isExample(state.board.name) ? h('div', { class: 'example-bar' }, h('span', {}, '👀 This is an example board. Click around, vote, move places along.'), h('a', { class: 'primary pill', href: '/' }, 'Start your own →')) : null, tabEl, renderTab()),
   );
   if (state.openId) {
     const l = state.listings.find((x) => x.id === state.openId);
