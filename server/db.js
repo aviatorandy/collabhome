@@ -7,7 +7,7 @@ export const LISTING_FIELDS = [
   'title', 'address', 'unit', 'neighborhood', 'price', 'beds', 'baths', 'sqft',
   'url', 'image', 'source', 'description', 'available', 'no_fee', 'amenities', 'custom',
   'stage', 'tour_at', 'tour_note', 'max_occupants',
-  'lease_months', 'move_in_cost', 'app_fee', 'income_x',
+  'lease_months', 'move_in_cost', 'app_fee', 'income_x', 'out_reason',
 ];
 export const STAGES = ['interested', 'tour_requested', 'tour_scheduled', 'toured', 'applied', 'signed', 'passed', 'unavailable'];
 const JSON_FIELDS = new Set(['amenities', 'custom', 'autofilled']);
@@ -88,6 +88,7 @@ const SCHEMA = `
   ALTER TABLE listings ADD COLUMN IF NOT EXISTS move_in_cost INTEGER;
   ALTER TABLE listings ADD COLUMN IF NOT EXISTS app_fee INTEGER;
   ALTER TABLE listings ADD COLUMN IF NOT EXISTS income_x REAL;
+  ALTER TABLE listings ADD COLUMN IF NOT EXISTS out_reason TEXT;
   -- v6: the photo link entered when a place is created is a real photo (counts toward the 2).
   INSERT INTO photos (listing_id, "user", url, created_at)
     SELECT l.id, l.added_by, l.image, l.created_at FROM listings l

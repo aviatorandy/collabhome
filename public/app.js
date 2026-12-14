@@ -290,7 +290,8 @@ function renderTab() {
   const OUT_REASON = { passed: 'We passed', unavailable: 'No units available' };
   const isOut = (r) => r.fails.length > 0 || !!OUT_REASON[r.l.stage];
   const live = rows.filter((r) => !isOut(r));
-  const out = rows.filter(isOut).map((r) => (OUT_REASON[r.l.stage] ? { ...r, fails: [OUT_REASON[r.l.stage], ...r.fails] } : r));
+  const outWhy = (l) => (l.stage === 'passed' && l.out_reason) || OUT_REASON[l.stage];
+  const out = rows.filter(isOut).map((r) => (OUT_REASON[r.l.stage] ? { ...r, fails: [outWhy(r.l), ...r.fails] } : r));
   const matches = live.filter((r) => r.match).length;
   return h('div', {},
     upcomingTours(),
@@ -302,7 +303,7 @@ function renderTab() {
       matches ? `${matches} Match${matches > 1 ? 'es' : ''} (everyone gave a 👍) on top. ` : 'When everyone gives a place a 👍 it becomes a Match and jumps to the top. ',
       active ? 'Then half criteria fit, half group opinion. Places that fail a must-have move to Ruled out.' : 'Set criteria (price, size, dogs…) to score places automatically.') : null,
     live.length ? h('div', { class: 'list' }, live.map((r, i) => card(r.l, { rank: i + 1, info: r })))
-      : h('div', { class: 'hint' }, 'Every place fails a must-have. Check the reasons below, or loosen 🎯 criteria.'),
+      : h('div', { class: 'hint' }, 'Every place is ruled out. See why below.'),
     out.length ? h('div', { class: 'ruled-out' },
       h('h3', { class: 'section-title' }, `Ruled out (${out.length})`),
       h('p', { class: 'muted small', style: 'margin-top:0' }, 'Each place shows why. Fix wrong info in the place, or change 🎯 criteria.'),
@@ -1148,6 +1149,13 @@ function openDetail(id, { edit = false } = {}) {
         h('button', { class: 'primary', onclick: async () => { await api('PATCH', `/api/listings/${l.id}`, form.read()); editing = false; toast('Saved'); } }, 'Save')));
   };
   const detailBody = (l) => {
+    const why = h('textarea', { rows: 2, placeholder: 'Why? e.g. Real rent is $4,810 for a 1-year lease' });
+    const ruleOutBox = h('div', { class: 'note rule-out', hidden: true },
+      h('b', {}, '✋ Rule this place out'),
+      why,
+      h('div', { class: 'row' }, h('span', { class: 'spacer' }),
+        h('button', { class: 'small ghost', onclick: () => { ruleOutBox.hidden = true; } }, 'Cancel'),
+        h('button', { class: 'small primary', onclick: async () => { await ensureName(); await api('PATCH', `/api/listings/${l.id}`, { stage: 'passed', out_reason: why.value.trim() || null }); toast('Moved to Ruled out'); } }, 'Rule out')));
     const facts = [
       ['Price per ft²', l.price && l.sqft ? `$${(l.price / l.sqft).toFixed(2)}` : null],
       ['Broker fee', l.no_fee === true ? 'No fee' : l.no_fee === false ? 'Yes' : null],
@@ -1173,6 +1181,11 @@ function openDetail(id, { edit = false } = {}) {
             h('span', { class: 'muted' }, l.added_by ? ` · by ${l.added_by}` : '', l.source ? ` · ${l.source}` : '')),
           safeUrl(l.url) ? h('a', { class: 'listing-link', href: l.url, target: '_blank', rel: 'noopener noreferrer' }, `View listing on ${l.source || 'the site'} ↗`) : null),
         voteButtons(l)),
+      l.stage === 'passed'
+        ? h('div', { class: 'note warn-note' }, `✋ Ruled out: ${l.out_reason || 'we passed'}`,
+          h('button', { class: 'small', onclick: () => api('PATCH', `/api/listings/${l.id}`, { stage: 'interested', out_reason: null }).then(() => toast('Back in the ranking')) }, '↺ Put back in'))
+        : null,
+      ruleOutBox,
       l.status === 'approved' && l.stage !== 'unavailable' && looksUnavailable(l.description)
         ? h('div', { class: 'note warn-note' }, 'The listing says it’s not available. ',
           h('button', { class: 'small', onclick: () => api('PATCH', `/api/listings/${l.id}`, { stage: 'unavailable' }).then(() => toast('Moved to Ruled out: no units available')) }, '🚫 Mark no units available'))
@@ -1190,6 +1203,7 @@ function openDetail(id, { edit = false } = {}) {
       reviewSection(l),
       commentSection(l),
       h('div', { class: 'action-bar' },
+        l.status === 'approved' && l.stage !== 'passed' ? h('button', { class: 'pill', title: 'Move to Ruled out with your own reason', onclick: () => { ruleOutBox.hidden = false; ruleOutBox.scrollIntoView({ block: 'center', behavior: 'smooth' }); why.focus(); } }, '✋ rule out') : null,
         l.status === 'approved' ? (l.stage === 'unavailable'
           ? h('button', { class: 'pill', onclick: () => api('PATCH', `/api/listings/${l.id}`, { stage: 'interested' }).then(() => toast('Back in the ranking')) }, '↺ available again')
           : h('button', { class: 'pill', title: 'Move to Ruled out: no units available', onclick: () => api('PATCH', `/api/listings/${l.id}`, { stage: 'unavailable' }).then(() => toast('Moved to Ruled out: no units available')) }, '🚫 none available')) : null,

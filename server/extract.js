@@ -318,6 +318,17 @@ export function extractListing(parts) {
 
   // Terms: lease length, application fee, income rule.
   const terms = [metaDesc, body.slice(0, 30000)].join('\n');
+  // "The advertised rate of $2,900/month is the lowest available price, based on a 3 month stay...
+  //  If you're looking for a 1-year stay, the rate is $4,810/month." Use the 1-year rent.
+  const yearRate = terms.match(/\b(?:1|one)[\s-]*year\s+(?:stay|lease|term)\b[^$\n]{0,40}\$\s?(\d{1,3}(?:,\d{3})+|\d{3,6})/i)
+    || terms.match(/\b12[\s-]*month\s+(?:stay|lease|term)\b[^$\n]{0,40}\$\s?(\d{1,3}(?:,\d{3})+|\d{3,6})/i);
+  if (yearRate) {
+    const y = Number(yearRate[1].replace(/,/g, ''));
+    if (y >= 200 && y !== f.price) {
+      f.description = [`Advertised $${(f.price || 0).toLocaleString('en-US')}/mo is a short-stay rate; 1-year rent is $${y.toLocaleString('en-US')}/mo.`, f.description].filter(Boolean).join('\n\n').slice(0, 1500);
+      f.price = y;
+    }
+  }
   const lease = terms.match(/\b(\d{1,2})[\s-]*(?:month|mo)s?\.?\s+lease\b|\blease (?:term|length)\s*:?\s*(\d{1,2})\s*(?:months|mo)\b/i);
   if (lease) f.lease_months = Number(lease[1] || lease[2]);
   else if (/\bmonth[\s-]to[\s-]month\b/i.test(terms)) f.lease_months = 0;

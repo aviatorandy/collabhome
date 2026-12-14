@@ -271,3 +271,6 @@ main { max-width: 980px; margin: 0 auto; padding: 8px 18px 60px; }
 .pdf-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
 .seg.people-pick { display: flex; margin-top: 4px; }
 .seg.people-pick button { flex: 1; padding: 9px 4px; font-size: 14px; white-space: nowrap; }
+.rule-out { display: grid; gap: 8px; margin: 12px 0; }
+.rule-out[hidden] { display: none; }
+.rule-out textarea { width: 100%; }

@@ -152,3 +152,11 @@ Gas, Water, Electricity Included`;
   assert.equal(g.baths, 1);
   assert.deepEqual(g.amenities.sort(), ['Electric included', 'Gas included']);
 });
+
+test('uses the 1-year rent when the advertised price is a short-stay rate', () => {
+  const text = `$2,900 / month
+The advertised rate of $2,900/month is the lowest available price, based on a 3 month(s) and 1 day(s) stay with a move-in date of December 14, 2026. If you’re looking for a 1-year stay, the rate is $4,810/month.`;
+  const { fields } = extractListing({ text });
+  assert.equal(fields.price, 4810);
+  assert.match(fields.description, /short-stay rate/);
+});
