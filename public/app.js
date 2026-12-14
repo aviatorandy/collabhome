@@ -54,6 +54,8 @@ async function api(method, path, body) {
     headers: { 'content-type': 'application/json', 'x-user': encodeURIComponent(me.name) },
     body: body ? JSON.stringify({ user: me.name, ...body }) : undefined,
   });
+  // Show your own changes right away instead of waiting for the next poll.
+  if (method !== 'GET' && state.boardId && res.ok) { clearTimeout(api.t); api.t = setTimeout(() => refresh().catch(() => {}), 60); }
   if (res.status === 204) return null;
   const data = await res.json().catch(() => ({}));
   if (!res.ok) { const e = new Error(data.error || `Request failed (${res.status})`); Object.assign(e, data); throw e; }
@@ -116,10 +118,13 @@ function route() {
 
 // ---------- home ----------
 function renderHome() {
-  const name = h('input', { placeholder: 'e.g. Brooklyn 2BR search', maxlength: 120 });
+  const name = h('input', { placeholder: 'Name your search, e.g. Brooklyn 2BR', maxlength: 500 });
   const create = async () => {
     await ensureName();
-    const b = await api('POST', '/api/boards', { name: name.value.trim() || 'Our apartment hunt' });
+    const v = name.value.trim();
+    // Someone pasting a listing link here wants to add it, not name the board after it.
+    if (isLink(v)) sessionStorage.setItem('ch:pendingAdd', v);
+    const b = await api('POST', '/api/boards', { name: !v || isLink(v) ? 'Our apartment hunt' : v });
     history.pushState({}, '', `/b/${b.id}`);
     route();
   };
@@ -171,6 +176,8 @@ async function loadBoard(id) {
   await refresh();
   startPolling();
   handleImportHash();
+  const pendingAdd = sessionStorage.getItem('ch:pendingAdd');
+  if (pendingAdd) { sessionStorage.removeItem('ch:pendingAdd'); showAdd(pendingAdd); }
 }
 
 async function refresh() {
@@ -276,6 +283,7 @@ function renderTab() {
     Object.entries(SORTS).map(([k, [label]]) => h('option', { value: k, selected: state.sort === k }, label)));
   const matches = rows.filter((r) => r.match).length;
   return h('div', {},
+    upcomingTours(),
     h('div', { class: 'row wrap', style: 'margin-bottom:10px' },
       h('span', { class: 'small muted' }, 'Sort by'), sel,
       h('span', { class: 'spacer' }),
@@ -292,17 +300,60 @@ function stars(avg) {
 }
 
 function voteButtons(l) {
-  const mine = l.votes.find((v) => v.user === me.name)?.value || 0;
-  const ups = l.votes.filter((v) => v.value > 0);
-  const downs = l.votes.filter((v) => v.value < 0);
+  const mine = l.votes.find((v) => v.user === me.name)?.value;
   const vote = async (e, v) => {
     e.stopPropagation();
     await ensureName();
-    await api('PUT', `/api/listings/${l.id}/vote`, { value: mine === v ? 0 : v });
+    await api('PUT', `/api/listings/${l.id}/vote`, { value: mine === v ? null : v });
   };
-  return h('div', { class: 'votes' },
-    h('button', { class: 'vote up' + (mine > 0 ? ' on' : ''), title: ups.map((v) => v.user).join(', ') || 'Thumbs up', onclick: (e) => vote(e, 1) }, '👍 ', ups.length),
-    h('button', { class: 'vote down' + (mine < 0 ? ' on' : ''), title: downs.map((v) => v.user).join(', ') || 'Thumbs down', onclick: (e) => vote(e, -1) }, '👎 ', downs.length));
+  const btn = (v, icon, cls, label) => {
+    const who = l.votes.filter((x) => x.value === v).map((x) => x.user);
+    return h('button', { class: `vote ${cls}` + (mine === v ? ' on' : ''), title: who.length ? `${label}: ${who.join(', ')}` : label, onclick: (e) => vote(e, v) }, `${icon} `, who.length);
+  };
+  return h('div', { class: 'votes' }, btn(1, '👍', 'up', 'Love it'), btn(0, '😐', 'meh', 'Meh'), btn(-1, '👎', 'down', 'Nope'));
+}
+
+const STAGES = [
+  ['interested', 'Interested'], ['tour_requested', 'Tour requested'], ['tour_scheduled', 'Tour scheduled'],
+  ['toured', 'Toured'], ['applied', 'Applied'], ['signed', 'Lease signed 🎉'], ['passed', 'Passed'],
+];
+const stageLabel = (k) => (STAGES.find(([v]) => v === k) || STAGES[0])[1];
+const fmtTour = (iso) => new Date(iso).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const toLocalInput = (iso) => { if (!iso) return ''; const d = new Date(iso); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
+
+function stageChip(l) {
+  if (!l.stage || l.stage === 'interested') return null;
+  const cls = { tour_scheduled: 'good', signed: 'match', passed: 'bad', tour_requested: 'warn' }[l.stage] || '';
+  return h('span', { class: `chip ${cls}` }, l.stage === 'tour_scheduled' && l.tour_at ? `🗓 ${fmtTour(l.tour_at)}` : stageLabel(l.stage));
+}
+
+function statusSection(l) {
+  const stage = h('select', {}, STAGES.map(([v, label]) => h('option', { value: v, selected: (l.stage || 'interested') === v }, label)));
+  const when = h('input', { type: 'datetime-local', value: toLocalInput(l.tour_at) });
+  const note = h('input', { placeholder: 'e.g. Meet broker Jen in lobby, bring ID', value: l.tour_note || '' });
+  const save = async (extra = {}) => {
+    const body = { stage: stage.value, tour_at: when.value ? new Date(when.value).toISOString() : null, tour_note: note.value.trim() || null, ...extra };
+    await api('PATCH', `/api/listings/${l.id}`, body);
+  };
+  stage.onchange = () => save();
+  when.onchange = () => {
+    // Picking a time means the tour is booked.
+    if (when.value && ['interested', 'tour_requested'].includes(stage.value)) stage.value = 'tour_scheduled';
+    save().then(() => toast(when.value ? 'Tour time saved' : 'Tour time cleared'));
+  };
+  note.onchange = () => save();
+  return h('div', { class: 'section' },
+    h('h4', {}, 'Status & tour'),
+    h('div', { class: 'grid3' }, h('label', {}, 'Status', stage), h('label', {}, 'Tour time', when), h('label', {}, 'Tour note', note)));
+}
+
+function upcomingTours() {
+  const now = Date.now() - 2 * 3600e3;
+  const tours = approved().filter((l) => l.tour_at && new Date(l.tour_at).getTime() > now && l.stage !== 'passed')
+    .sort((a, b) => new Date(a.tour_at) - new Date(b.tour_at));
+  if (!tours.length) return null;
+  return h('div', { class: 'tours' }, h('b', {}, '🗓 Upcoming tours'),
+    tours.map((l) => h('button', { class: 'tour', onclick: () => openDetail(l.id) }, h('span', { class: 'when' }, fmtTour(l.tour_at)), ' ', l.title || l.address || 'Untitled', l.tour_note ? h('span', { class: 'muted small' }, ` · ${l.tour_note}`) : '')));
 }
 
 function factsLine(l) {
@@ -315,7 +366,7 @@ function factsLine(l) {
 
 function card(l, { rank, info, draggable, isNew, pending: isPending }) {
   const avgRating = l.reviews.length ? l.reviews.reduce((s, r) => s + r.rating, 0) / l.reviews.length : null;
-  const img = safeUrl(l.image);
+  const img = coverOf(l);
   const el = h('div', {
     class: 'card' + (isPending ? ' pending' : ''), 'data-id': l.id, draggable: draggable ? 'true' : null,
     onclick: () => (isPending ? openReview(l.id) : openDetail(l.id)),
@@ -330,6 +381,7 @@ function card(l, { rank, info, draggable, isNew, pending: isPending }) {
       h('div', { class: 'muted small' }, [l.neighborhood, l.address && l.address !== l.title ? l.address : null].filter(Boolean).join(' · ')),
       factsLine(l),
       h('div', { class: 'meta' },
+        stageChip(l),
         info?.match ? h('span', { class: 'chip match', title: 'Everyone gave this a thumbs up' }, '✨ Match') : null,
         info?.fit != null ? h('span', { class: 'chip ' + (info.fit >= 70 ? 'good' : ''), title: info.parts.map((p) => `${p.label}: ${p.value}`).join('\n') }, `Fit ${info.fit}`) : null,
         info?.fails.length ? h('span', { class: 'chip bad', title: 'Fails a must-have' }, `✗ ${info.fails.join(', ')}`) : null,
@@ -344,6 +396,7 @@ function card(l, { rank, info, draggable, isNew, pending: isPending }) {
       !isPending ? h('div', { class: 'small muted' },
         avgRating ? h('span', { class: 'stars', title: `${avgRating.toFixed(1)} from ${l.reviews.length} review(s)` }, stars(avgRating)) : null,
         avgRating ? ` ${l.reviews.length}  ` : '',
+        l.photos.length ? `📷 ${l.photos.length}  ` : '',
         `💬 ${l.comments.length}`) : null,
       draggable ? h('div', { class: 'move' },
         h('button', { title: 'Move up', onclick: (e) => { e.stopPropagation(); moveMine(l.id, -1); } }, '▲'),
@@ -440,7 +493,7 @@ function whySection(l) {
   if (!r) return null;
   const who = state.members.map((m) => {
     const v = l.votes.find((x) => x.user === m)?.value;
-    return h('span', { class: 'chip' + (v > 0 ? ' good' : v < 0 ? ' bad' : '') }, `${v > 0 ? '👍' : v < 0 ? '👎' : '…'} ${m}`);
+    return h('span', { class: 'chip' + (v > 0 ? ' good' : v < 0 ? ' bad' : '') }, `${v > 0 ? '👍' : v < 0 ? '👎' : v === 0 ? '😐' : '…'} ${m}`);
   });
   return h('div', { class: 'section' },
     h('h4', {}, `Why it’s #${i + 1} (score ${r.score})`),
@@ -467,7 +520,7 @@ function shareBoard() {
 function bookmarkletCode() {
   const target = `${location.origin}/b/${state.boardId}`;
   // Runs on the listing page in the user's own browser, so bot walls don't apply.
-  const src = `(()=>{const m={};document.querySelectorAll('meta[property],meta[name],meta[itemprop]').forEach(e=>{const k=(e.getAttribute('property')||e.getAttribute('name')||e.getAttribute('itemprop')||'').toLowerCase();if(/^(og:|twitter:|description$|price)/.test(k)&&!(k in m))m[k]=(e.content||'').slice(0,2000)});const j=[...document.querySelectorAll('script[type="application/ld+json"]')].map(s=>s.textContent.slice(0,30000)).slice(0,8);const im=[...document.images].filter(i=>i.naturalWidth>400).map(i=>i.currentSrc||i.src).filter(s=>/^https?:/.test(s)).slice(0,3);const d={url:location.href,title:document.title,meta:m,jsonld:j,images:im,text:(document.querySelector('main')||document.body).innerText.slice(0,20000)};const b=btoa(unescape(encodeURIComponent(JSON.stringify(d))));window.open(${JSON.stringify(target)}+'#import='+b,'_blank')})()`;
+  const src = `(()=>{const m={};document.querySelectorAll('meta[property],meta[name],meta[itemprop]').forEach(e=>{const k=(e.getAttribute('property')||e.getAttribute('name')||e.getAttribute('itemprop')||'').toLowerCase();if(/^(og:|twitter:|description$|price)/.test(k)&&!(k in m))m[k]=(e.content||'').slice(0,2000)});const j=[...document.querySelectorAll('script[type="application/ld+json"]')].map(s=>s.textContent.slice(0,30000)).slice(0,8);const im=[...new Set([...document.images].filter(i=>i.naturalWidth>=500&&i.naturalHeight>=300).map(i=>i.currentSrc||i.src).filter(s=>/^https?:/.test(s)))].slice(0,15);const d={url:location.href,title:document.title,meta:m,jsonld:j,images:im,text:(document.querySelector('main')||document.body).innerText.slice(0,20000)};const b=btoa(unescape(encodeURIComponent(JSON.stringify(d))));window.open(${JSON.stringify(target)}+'#import='+b,'_blank')})()`;
   return 'javascript:' + encodeURIComponent(src);
 }
 
@@ -504,85 +557,194 @@ async function handleImportHash() {
   }
 }
 
+// ---------- photos ----------
+const isLink = (v) => /^https?:\/\//i.test(v) || /^(www\.)?[\w-]+(\.[\w-]+)+\/\S*$/.test(v);
+const imageFiles = (list) => [...(list || [])].filter((f) => f.type?.startsWith('image/'));
+
+// Shrink to <=1600px JPEG in the browser so uploads stay small and fast.
+async function shrink(file) {
+  const bmp = await createImageBitmap(file);
+  const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * scale);
+  c.height = Math.round(bmp.height * scale);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  return new Promise((r) => c.toBlob(r, 'image/jpeg', 0.82));
+}
+
+async function uploadPhotos(listingId, files) {
+  let ok = 0;
+  for (const f of files) {
+    try {
+      const blob = await shrink(f);
+      const res = await fetch(`/api/listings/${listingId}/photos`, {
+        method: 'POST', body: blob, headers: { 'content-type': 'image/jpeg', 'x-user': encodeURIComponent(me.name) },
+      });
+      if (res.ok) ok++;
+    } catch { /* unreadable image type; skip it */ }
+  }
+  if (ok < files.length) toast(`${files.length - ok} photo${files.length - ok > 1 ? 's' : ''} couldn’t be read`);
+  return ok;
+}
+
+function pickFiles(onFiles) {
+  const input = h('input', { type: 'file', accept: 'image/*', multiple: true, style: 'display:none' });
+  input.onchange = () => { onFiles(imageFiles(input.files)); input.remove(); };
+  document.body.append(input);
+  input.click();
+}
+
+// Lets an element accept dropped image files.
+function dropTarget(el, onFiles) {
+  el.addEventListener('dragover', (e) => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); el.classList.add('dropping'); } });
+  el.addEventListener('dragleave', (e) => { if (!el.contains(e.relatedTarget)) el.classList.remove('dropping'); });
+  el.addEventListener('drop', (e) => {
+    const files = imageFiles(e.dataTransfer.files);
+    el.classList.remove('dropping');
+    if (files.length) { e.preventDefault(); onFiles(files); }
+  });
+}
+
+function coverOf(l) { return safeUrl(l.image) || l.photos?.[0]?.src || null; }
+
+function photoSection(l) {
+  const addFiles = async (files) => {
+    if (!files.length) return;
+    await ensureName();
+    toast(`Uploading ${files.length} photo${files.length > 1 ? 's' : ''}…`);
+    const n = await uploadPhotos(l.id, files);
+    if (n) toast(`Added ${n} photo${n > 1 ? 's' : ''}`);
+    await refresh();
+  };
+  const grid = h('div', { class: 'photo-grid' },
+    l.photos.map((p, i) => h('img', { src: p.src, loading: 'lazy', referrerpolicy: 'no-referrer', title: p.user ? `Added by ${p.user}` : '', onclick: () => lightbox(l, i), onerror: (e) => e.target.classList.add('broken') })),
+    h('button', { class: 'photo-add', type: 'button', onclick: () => pickFiles(addFiles) }, '+', h('span', {}, 'Add photos')));
+  const sec = h('div', { class: 'section photo-section' },
+    h('h4', {}, `Photos (${l.photos.length})`),
+    grid,
+    h('p', { class: 'small muted', style: 'margin:6px 0 0' }, 'Drag photos or screenshots here, paste with ⌘V / Ctrl+V, or tap + to pick from your camera roll.'));
+  dropTarget(sec, addFiles);
+  sec.pasteFiles = addFiles;
+  return sec;
+}
+
+function lightbox(l, start) {
+  let i = start;
+  const img = h('img', { referrerpolicy: 'no-referrer' });
+  const cap = h('div', { class: 'lb-cap' });
+  const ov = h('div', { class: 'lightbox', onclick: (e) => { if (e.target === ov) close(); } });
+  const show = () => {
+    const p = l.photos[i];
+    img.src = p.src;
+    cap.replaceChildren(`${i + 1} / ${l.photos.length}`, p.user ? ` · added by ${p.user}` : '',
+      h('button', { class: 'small', onclick: async () => { await api('PATCH', `/api/listings/${l.id}`, { image: new URL(p.src, location.origin).href }); toast('Set as cover photo'); } }, 'Set as cover'),
+      h('button', { class: 'small danger', onclick: async () => { if (!confirm('Delete this photo?')) return; await api('DELETE', `/api/photos/${p.id}`); close(); } }, 'Delete'));
+  };
+  const step = (d) => { i = (i + d + l.photos.length) % l.photos.length; show(); };
+  const key = (e) => { if (e.key === 'ArrowRight') step(1); if (e.key === 'ArrowLeft') step(-1); if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  const close = () => { ov.remove(); document.removeEventListener('keydown', key, true); };
+  ov.append(h('button', { class: 'lb-nav prev', onclick: () => step(-1) }, '‹'), img, h('button', { class: 'lb-nav next', onclick: () => step(1) }, '›'), cap, h('button', { class: 'lb-close', onclick: close }, '✕'));
+  document.addEventListener('keydown', key, true);
+  document.body.append(ov);
+  show();
+}
+
+// Paste photos anywhere while a place is open.
+document.addEventListener('paste', (e) => {
+  const files = imageFiles(e.clipboardData?.files);
+  const target = openModal && [...document.querySelectorAll('.photo-section')].pop();
+  if (!files.length || !target) return;
+  if (e.target.closest?.('.smart-add')) return; // the add box handles its own pastes
+  e.preventDefault();
+  target.pasteFiles(files);
+});
+
 // ---------- add / import ----------
-function showAdd() {
-  const url = h('input', { placeholder: 'Paste a listing link, or type an address' });
+// One box for everything: a link, an address, the listing page's text, or photos.
+function showAdd(prefill = '') {
+  let photos = [];
+  const box = h('textarea', { rows: 4, placeholder: 'Paste a listing link or type an address.\n\nSite blocked? Open the listing, press ⌘A then ⌘C, and paste the whole page here.\nPhotos and screenshots: paste or drop them too.' }, prefill);
+  const thumbs = h('div', { class: 'queued' });
   const status = h('div');
   const go = h('button', { class: 'primary' }, 'Add');
-  const doImport = async (body) => {
-    await ensureName();
+  const drawThumbs = () => thumbs.replaceChildren(...photos.map((f, i) => {
+    const url = URL.createObjectURL(f);
+    return h('div', { class: 'qthumb' }, h('img', { src: url }), h('button', { type: 'button', title: 'Remove', onclick: () => { photos.splice(i, 1); drawThumbs(); update(); } }, '×'));
+  }), h('button', { type: 'button', class: 'small ghost', onclick: () => pickFiles((f) => { photos.push(...f); drawThumbs(); update(); }) }, '📷 Add photos'));
+  const read = () => {
+    const v = box.value.trim();
+    const url = (v.match(/https?:\/\/[^\s"'<>]+/) || [])[0] || (isLink(v) ? `https://${v}` : null);
+    const rest = url ? v.replace(url, '').trim() : v;
+    if (rest.length > 120 || rest.split('\n').length > 3) return { kind: 'text', url, text: v };
+    if (url) return { kind: 'link', url };
+    if (v) return { kind: 'address', address: v };
+    return { kind: photos.length ? 'photos' : 'empty' };
+  };
+  const update = () => {
+    const r = read();
+    go.textContent = { text: 'Autofill from pasted page', link: 'Autofill from link', address: 'Add by address', photos: 'Add with photos', empty: 'Add' }[r.kind];
+  };
+  const finish = async (listing, review) => {
+    if (photos.length) { status.replaceChildren(h('p', { class: 'muted small' }, `Uploading ${photos.length} photo(s)…`)); await uploadPhotos(listing.id, photos); }
+    closeModal();
+    await refresh();
+    review ? openReview(listing.id) : openDetail(listing.id);
+  };
+  const importWith = async (body) => {
     go.disabled = true;
     status.replaceChildren(h('p', { class: 'muted small' }, 'Reading the listing…'));
     try {
-      const l = await api('POST', `/api/boards/${state.boardId}/import`, body);
-      closeModal();
-      await refresh();
-      openReview(l.id);
+      await finish(await api('POST', `/api/boards/${state.boardId}/import`, body), true);
     } catch (e) {
       go.disabled = false;
-      status.replaceChildren(blockedHelp(e, url.value.trim(), doImport));
+      status.replaceChildren(blockedHelp(e, body.url, box, photos));
     }
   };
-  const isLink = (v) => /^https?:\/\//i.test(v) || /^[\w-]+(\.[\w-]+)+\/\S*/.test(v);
-  const update = () => { go.textContent = isLink(url.value.trim()) ? 'Autofill from link' : 'Add by address'; };
-  url.addEventListener('input', update);
-  go.onclick = () => {
-    const v = url.value.trim();
-    if (!v) return url.focus();
-    if (isLink(v)) doImport({ url: /^https?:/i.test(v) ? v : `https://${v}` });
-    else manualAdd({ address: v, title: v.split(',')[0] });
+  go.onclick = async () => {
+    await ensureName();
+    const r = read();
+    if (r.kind === 'empty') return box.focus();
+    if (r.kind === 'text') return importWith({ pasted: r.text, url: r.url || undefined });
+    if (r.kind === 'link') return importWith({ url: r.url });
+    closeModal();
+    manualAdd(r.kind === 'address' ? { address: r.address, title: r.address.split(',')[0] } : {}, photos);
   };
-  url.addEventListener('keydown', (e) => { if (e.key === 'Enter') go.click(); });
+  box.addEventListener('input', update);
+  box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || read().kind !== 'text') && !e.shiftKey) { e.preventDefault(); go.click(); } });
+  box.addEventListener('paste', (e) => {
+    const files = imageFiles(e.clipboardData?.files);
+    if (!files.length) return;
+    if (!e.clipboardData.getData('text/plain')) e.preventDefault();
+    photos.push(...files);
+    drawThumbs();
+    update();
+  });
+  const wrap = h('div', { class: 'smart-add' }, box, thumbs);
+  dropTarget(wrap, (f) => { photos.push(...f); drawThumbs(); update(); });
   showModal([
     h('h2', {}, 'Add a place'),
-    h('label', {}, 'Address or listing link', url),
-    h('div', { class: 'row', style: 'margin-top:10px' },
-      h('button', { class: 'ghost small', onclick: () => pasteFlow('', doImport) }, 'Paste page text instead'),
-      h('span', { class: 'spacer' }), go),
+    wrap,
     status,
-    h('p', { class: 'muted small', style: 'margin-bottom:0' }, 'A link autofills price, beds, baths, size, fee, amenities and photo, then a person approves it. An address opens a form you fill in yourself.'),
+    h('div', { class: 'row', style: 'margin-top:12px' },
+      h('a', { href: '#', class: 'small', onclick: (e) => { e.preventDefault(); showBookmarklet(); } }, '🔖 Get the 1-click import button'),
+      h('span', { class: 'spacer' }), go),
   ]);
+  drawThumbs();
   update();
 }
 
-function blockedHelp(err, url, doImport) {
-  const box = h('div', { class: 'note', style: 'margin-top:12px' }, h('b', {}, err.message));
-  if (err.blocked) {
-    box.append(
-      h('p', { style: 'margin:8px 0 4px' }, 'Two ways around it:'),
-      h('ol', { class: 'steps', style: 'margin:0' },
-        h('li', {}, h('a', { href: '#', onclick: (e) => { e.preventDefault(); showBookmarklet(); } }, 'Use the 1-click import bookmark'), ' on the listing page (best).'),
-        h('li', {}, h('a', { href: '#', onclick: (e) => { e.preventDefault(); pasteFlow(url, doImport); } }, 'Copy and paste the page'), ' (Ctrl/Cmd+A, then Ctrl/Cmd+C on the listing).')));
-  }
-  return box;
+function blockedHelp(err, url, box, photos) {
+  const note = h('div', { class: 'note', style: 'margin-top:12px' }, h('b', {}, err.message));
+  if (!url) return note;
+  note.append(
+    h('p', { style: 'margin:8px 0 6px' }, (err.blocked ? 'This site blocks automatic reading.' : 'We couldn’t read that page.') + ' Easiest fix: open the listing, press ⌘A then ⌘C (Ctrl on Windows), and paste it into the box above under the link. Then click Autofill again.'),
+    h('div', { class: 'row wrap' },
+      h('button', { class: 'small', onclick: () => { box.focus(); box.setSelectionRange(box.value.length, box.value.length); box.value += '\n\n'; } }, 'I’ll paste the page'),
+      h('button', { class: 'small', onclick: () => showBookmarklet() }, 'Use 1-click button'),
+      h('button', { class: 'small', onclick: () => { closeModal(); manualAdd({ url, source: hostLabel(url) }, photos); } }, 'Just save the link')));
+  return note;
 }
-
-function pasteFlow(url, doImport) {
-  const urlIn = h('input', { value: url || '', placeholder: 'Listing link (optional)', type: 'url' });
-  const text = h('textarea', { rows: 9, placeholder: 'On the listing page press Ctrl/Cmd+A, then Ctrl/Cmd+C, and paste here.' });
-  const go = h('button', { class: 'primary' }, 'Autofill from text');
-  const status = h('div');
-  go.onclick = async () => {
-    if (!text.value.trim()) return text.focus();
-    go.disabled = true;
-    try {
-      const l = await api('POST', `/api/boards/${state.boardId}/import`, { pasted: text.value, url: urlIn.value.trim() || undefined });
-      closeModal();
-      await refresh();
-      openReview(l.id);
-    } catch (e) {
-      go.disabled = false;
-      status.replaceChildren(h('div', { class: 'note' }, e.message));
-    }
-  };
-  showModal([
-    h('h2', {}, 'Paste the listing page'),
-    h('label', {}, 'Link', urlIn),
-    h('label', { style: 'margin-top:10px' }, 'Page text', text),
-    status,
-    h('div', { class: 'row', style: 'margin-top:12px;justify-content:flex-end' }, h('button', { onclick: closeModal }, 'Cancel'), go),
-  ]);
-}
+const hostLabel = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return null; } };
 
 // ---------- listing form (shared by review, manual add, edit) ----------
 const FIELD_DEFS = [
@@ -656,7 +818,7 @@ function listingForm(l = {}, { highlight = [] } = {}) {
   return el;
 }
 
-function manualAdd(prefill = {}) {
+function manualAdd(prefill = {}, photos = []) {
   const form = listingForm(prefill);
   const save = h('button', { class: 'primary' }, 'Add to board');
   save.onclick = async () => {
@@ -665,12 +827,13 @@ function manualAdd(prefill = {}) {
     save.disabled = true;
     await ensureName();
     const l = await api('POST', `/api/boards/${state.boardId}/listings`, data);
+    if (photos.length) { toast('Uploading photos…'); await uploadPhotos(l.id, photos); }
     closeModal();
     toast('Added');
     await refresh();
     openDetail(l.id);
   };
-  showModal([h('h2', {}, 'Add a place manually'), form, h('div', { class: 'row', style: 'margin-top:16px;justify-content:flex-end' }, h('button', { onclick: closeModal }, 'Cancel'), save)]);
+  showModal([h('h2', {}, 'Add a place manually'), photos.length ? h('p', { class: 'small muted' }, `📷 ${photos.length} photo(s) will be attached.`) : null, form, h('div', { class: 'row', style: 'margin-top:16px;justify-content:flex-end' }, h('button', { onclick: closeModal }, 'Cancel'), save)]);
 }
 
 // ---------- review (human approval of autofill) ----------
@@ -693,7 +856,7 @@ function openReview(id) {
     h('h2', {}, 'Review autofilled details'),
     l.import_note ? h('div', { class: 'note ok' }, l.import_note, ' ', l.added_by ? `Imported by ${l.added_by}.` : '') : null,
     h('p', { class: 'muted small' }, 'Fields marked ', h('span', { class: 'auto-tag' }, 'AUTO'), ' were filled in automatically. Check them against the listing, fix anything wrong, then approve.'),
-    safeUrl(l.image) ? h('img', { src: l.image, referrerpolicy: 'no-referrer', style: 'width:100%;max-height:200px;object-fit:cover;border-radius:10px;margin-bottom:12px', onerror: (e) => e.target.remove() }) : null,
+    photoSection(l),
     form,
     h('div', { class: 'row', style: 'margin-top:16px' },
       h('button', { class: 'danger ghost', onclick: discard }, 'Discard'),
@@ -713,7 +876,7 @@ function openDetail(id) {
     if (!l) return closeModal();
     box.replaceChildren(...[
       h('button', { class: 'close', onclick: closeModal }, '✕'),
-      safeUrl(l.image) ? h('img', { class: 'hero', src: l.image, referrerpolicy: 'no-referrer', onerror: (e) => e.target.remove() }) : null,
+      coverOf(l) ? h('img', { class: 'hero', src: coverOf(l), referrerpolicy: 'no-referrer', onclick: () => l.photos.length && lightbox(l, 0), onerror: (e) => e.target.remove() }) : null,
       h('div', { class: 'body' }, editing ? editView(l) : detailBody(l))].filter(Boolean));
   };
   const editView = (l) => {
@@ -749,6 +912,8 @@ function openDetail(id) {
       facts.length ? h('dl', { class: 'facts-table' }, facts.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])) : null,
       l.amenities.length ? h('div', { class: 'row wrap', style: 'margin-top:10px' }, l.amenities.map((a) => h('span', { class: 'chip good' }, a))) : null,
       l.description ? h('details', { style: 'margin-top:10px' }, h('summary', { class: 'small muted' }, 'Listing description'), h('p', { class: 'small', style: 'white-space:pre-wrap' }, l.description)) : null,
+      l.status === 'approved' ? statusSection(l) : null,
+      photoSection(l),
       whySection(l),
       reviewSection(l),
       commentSection(l));

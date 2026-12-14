@@ -186,6 +186,35 @@ function fromTitle(title, source) {
   return out;
 }
 
+const STREET = '(?:st|street|ave|avenue|rd|road|blvd|boulevard|pl|place|dr|drive|ln|lane|way|ct|court|pkwy|parkway|ter|terrace|sq|square|hwy|highway|cir|circle|plz|plaza|broadway)';
+const STATE = '(?:A[LKZR]|C[AOT]|D[EC]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[AT]|W[AIVY])';
+
+// "240 E 55th St, Brooklyn, NY 11203" from free text.
+export function addressFromText(text) {
+  const re = new RegExp(`\\b(\\d{1,6}[A-Za-z]?(?:-\\d+)?\\s+(?:[NSEW]\\.?\\s+)?[A-Za-z0-9.' -]{1,40}?\\s${STREET}\\b\\.?)(?:\\s*(?:#|apt\\.?|unit)\\s*[\\w-]+)?(,\\s*[A-Za-z .'-]{2,30},?\\s*${STATE}(?:\\s+\\d{5})?)?`, 'i');
+  const m = String(text || '').slice(0, 5000).match(re);
+  return m ? (m[1] + (m[2] || '')).replace(/\s+/g, ' ').trim() : null;
+}
+
+// Listing URLs usually carry the address: /240-e-55th-st-brooklyn-ny/abc/
+export function addressFromUrl(url) {
+  let path;
+  try { path = decodeURIComponent(new URL(url).pathname); } catch { return null; }
+  for (const seg of path.split('/')) {
+    const words = seg.split(/[-_]+/).filter(Boolean);
+    if (words.length < 3 || !/^\d/.test(words[0])) continue;
+    const idx = words.findIndex((w, i) => i > 0 && new RegExp(`^${STREET}$`, 'i').test(w));
+    if (idx < 0) continue;
+    const cap = (w) => (/^\d/.test(w) ? w.toLowerCase() : w.length <= 1 ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1).toLowerCase());
+    const street = words.slice(0, idx + 1).map(cap).join(' ');
+    const rest = words.slice(idx + 1);
+    const st = rest.length && new RegExp(`^${STATE}$`, 'i').test(rest.at(-1)) ? rest.pop().toUpperCase() : (rest.length > 1 && /^\d{5}$/.test(rest.at(-1)) && new RegExp(`^${STATE}$`, 'i').test(rest.at(-2)) ? (rest.pop(), rest.pop().toUpperCase()) : null);
+    const city = rest.filter((w) => !/^\d/.test(w)).map(cap).join(' ');
+    return [street, city, st].filter(Boolean).join(', ');
+  }
+  return null;
+}
+
 const cleanTitle = (s) => (s || '').replace(/\s+/g, ' ').trim().slice(0, 200);
 
 /**
@@ -208,7 +237,7 @@ export function extractListing(parts) {
   const set = (k, ...vals) => { for (const v of vals) if (v != null && v !== '' && !(typeof v === 'number' && Number.isNaN(v))) { f[k] = v; return; } };
 
   set('title', cleanTitle(ld.title && !/^(apartment|rental|home)$/i.test(ld.title) ? ld.title : null), cleanTitle(titleBits.title));
-  set('address', ld.address);
+  set('address', ld.address, addressFromText(pageTitle), addressFromText(metaDesc), addressFromText(body), url ? addressFromUrl(url) : null);
   set('unit', titleBits.unit);
   set('neighborhood', titleBits.neighborhood);
   set('price', ld.price, textBits.price);

@@ -1,7 +1,7 @@
 // Ranking logic, shared by the browser and the tests (no DOM).
 //
 // Best match =
-//   1. places that fail a must-have go to the bottom
+//   1. places you passed on, then places failing a must-have, go to the bottom
 //   2. "Matches" (everyone on the board gave a thumbs up) go to the top
 //   3. the rest by a 0-100 score: half criteria fit, half group opinion
 //      (thumbs + everyone's drag rankings). If no criteria are set, opinion only.
@@ -75,6 +75,7 @@ export function opinionScore(l, { members, rankings, approvedIds }) {
   const n = Math.max(voters.size, 1);
   const ups = l.votes.filter((v) => v.value > 0).map((v) => v.user);
   const downs = l.votes.filter((v) => v.value < 0).map((v) => v.user);
+  const mehs = l.votes.filter((v) => v.value === 0).map((v) => v.user);
   const voteScore = l.votes.length ? 50 + (50 * (ups.length - downs.length)) / n : null;
 
   const N = approvedIds.length;
@@ -91,8 +92,8 @@ export function opinionScore(l, { members, rankings, approvedIds }) {
   const match = voters.size >= 2 && [...voters].every((u) => ups.includes(u));
   return {
     opinion: comps.length ? Math.round(comps.reduce((a, b) => a + b, 0) / comps.length) : 50,
-    match, ups, downs, avgPos, rankedBy: positions.length,
-    waitingOn: [...voters].filter((u) => !ups.includes(u) && !downs.includes(u)),
+    match, ups, downs, mehs, avgPos, rankedBy: positions.length,
+    waitingOn: [...voters].filter((u) => !l.votes.some((v) => v.user === u)),
   };
 }
 
@@ -104,7 +105,8 @@ export function rankListings(listings, { criteria, members, rankings }) {
     const score = f.fit == null ? o.opinion : Math.round((f.fit + o.opinion) / 2);
     return { l, ...f, ...o, score };
   }).sort((a, b) =>
-    (a.fails.length > 0) - (b.fails.length > 0)
+    (a.l.stage === 'passed') - (b.l.stage === 'passed')
+    || (a.fails.length > 0) - (b.fails.length > 0)
     || b.match - a.match
     || b.score - a.score
     || a.l.id - b.l.id);

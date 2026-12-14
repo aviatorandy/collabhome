@@ -66,3 +66,15 @@ test('garbage input yields nothing rather than wrong facts', () => {
   assert.deepEqual(autofilled, []);
   assert.equal(fields.price, undefined);
 });
+
+test('address from pasted text and from listing URLs', async () => {
+  const { addressFromText, addressFromUrl, extractListing: x } = await import('../server/extract.js');
+  assert.equal(addressFromText('Nice spot\n240 E 55th St, Brooklyn, NY 11203\n$2,650'), '240 E 55th St, Brooklyn, NY 11203');
+  assert.equal(addressFromText('Located at 88 Lorimer Street #3R, great light'), '88 Lorimer Street');
+  assert.equal(addressFromUrl('https://www.apartments.com/240-e-55th-st-brooklyn-ny/zdc1nyz/'), '240 E 55th St, Brooklyn, NY');
+  assert.equal(addressFromUrl('https://www.zillow.com/homedetails/123-Main-St-Brooklyn-NY-11211/12345_zpid/'), '123 Main St, Brooklyn, NY');
+  assert.equal(addressFromUrl('https://streeteasy.com/rental/4567890'), null);
+  const { fields } = x({ url: 'https://www.apartments.com/240-e-55th-st-brooklyn-ny/zdc1nyz/', text: '$2,650/mo 2 beds' });
+  assert.equal(fields.title, '240 E 55th St');
+  assert.equal(fields.address, '240 E 55th St, Brooklyn, NY');
+});

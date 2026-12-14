@@ -7,6 +7,7 @@ import { fetchPage, FetchError } from './fetcher.js';
 export function createApp({ getStore, fetcher = fetchPage }) {
   const app = express();
   app.use(express.json({ limit: '2mb' }));
+  const MAX_PHOTO = 4 * 1024 * 1024; // Vercel caps request bodies at 4.5 MB; the browser shrinks photos first.
 
   app.use('/api', async (req, res, next) => {
     try {
@@ -116,6 +117,8 @@ export function createApp({ getStore, fetcher = fetchPage }) {
     if (url && !fields.url && /^https?:/i.test(url)) { fields.url = url; fields.source = sourceFromUrl(url); }
     if (!autofilled.length) note = `${note} We could not find any listing details, so fill them in below.`;
     const listing = await req.store.createListing(req.board.id, fields, { status: 'pending', addedBy: req.user, autofilled, importNote: note });
+    const photoUrls = [fields.image, ...(parts.images || [])].filter(Boolean);
+    if (photoUrls.length) await req.store.addPhotoUrls(listing.id, req.user, photoUrls);
     await changed(req, req.board.id);
     res.status(201).json(listing);
   });
@@ -133,8 +136,9 @@ export function createApp({ getStore, fetcher = fetchPage }) {
   });
 
   app.put('/api/listings/:listingId/vote', loadListing, needUser, async (req, res) => {
-    const v = Number(req.body?.value);
-    if (![-1, 0, 1].includes(v)) return res.status(400).json({ error: 'value must be -1, 0 or 1' });
+    const raw = req.body?.value;
+    const v = raw === null || raw === 'clear' ? null : Number(raw);
+    if (v !== null && ![-1, 0, 1].includes(v)) return res.status(400).json({ error: 'value must be 1 (up), 0 (meh), -1 (down) or null' });
     await req.store.setVote(req.listing.id, req.user, v);
     await req.store.joinBoard(req.listing.board_id, req.user);
     await changed(req, req.listing.board_id);
@@ -163,6 +167,39 @@ export function createApp({ getStore, fetcher = fetchPage }) {
     if (!(Number.isInteger(rating) && rating >= 0 && rating <= 5)) return res.status(400).json({ error: 'rating must be 1-5 (or 0 to remove)' });
     await req.store.setReview(req.listing.id, req.user, rating, req.body?.body);
     await changed(req, req.listing.board_id);
+    res.status(204).end();
+  });
+
+  // Photos: raw image body (already resized in the browser), or { urls: [...] }.
+  app.post('/api/listings/:listingId/photos', express.raw({ type: 'image/*', limit: MAX_PHOTO }), loadListing, needUser, async (req, res) => {
+    if (Buffer.isBuffer(req.body) && req.body.length) {
+      const mime = req.get('content-type');
+      if (!/^image\/(jpeg|png|webp|gif)$/.test(mime)) return res.status(415).json({ error: 'Use a JPEG, PNG, WebP or GIF image.' });
+      const row = await req.store.addPhotoData(req.listing.id, req.user, mime, req.body);
+      await changed(req, req.listing.board_id);
+      return res.status(201).json({ id: row.id, src: `/api/photos/${row.id}` });
+    }
+    if (Array.isArray(req.body?.urls)) {
+      const added = await req.store.addPhotoUrls(req.listing.id, req.user, req.body.urls.map(String));
+      await changed(req, req.listing.board_id);
+      return res.status(201).json({ added });
+    }
+    res.status(400).json({ error: 'Send an image or { urls: [...] }.' });
+  });
+
+  app.get('/api/photos/:photoId', async (req, res) => {
+    const p = await req.store.getPhoto(Number(req.params.photoId));
+    if (!p) return res.status(404).end();
+    if (p.url) return res.redirect(p.url);
+    // Photos never change once uploaded, so let the CDN keep them.
+    res.set({ 'content-type': p.mime, 'cache-control': 'public, max-age=31536000, immutable' }).send(Buffer.from(p.data));
+  });
+
+  app.delete('/api/photos/:photoId', async (req, res) => {
+    const p = await req.store.getPhoto(Number(req.params.photoId));
+    if (!p) return res.status(404).json({ error: 'Photo not found' });
+    await req.store.deletePhoto(p.id);
+    await changed(req, p.board_id);
     res.status(204).end();
   });
 

@@ -6,7 +6,9 @@ A shared board for apartment hunting with roommates or a partner.
 - **Add places** by address (manual form) or by listing link (autofill).
 - **Autofill, then a person approves.** Imported places land in *Needs review*, with autofilled fields highlighted, until someone checks them and approves.
 - **Best-match ranking.** A place everyone 👍 becomes a **Match** and jumps to the top. Set shared **criteria** (price, size, dogs allowed, laundry…) with weights and must-haves; places failing a must-have sink to the bottom. The rest sort by half criteria fit, half group opinion (thumbs plus everyone's drag order).
-- **Thumbs up/down** per person, **star reviews**, **notes**, and **extra info** fields.
+- **👍 / 😐 / 👎** per person, **notes**, **star reviews**, and **extra info** fields.
+- **Photos:** paste (⌘V), drag in, or pick from your camera roll. Resized in the browser and stored in Postgres. The 1-click import also grabs the listing's own photos.
+- **Status & tours:** Interested → Tour requested → Tour scheduled (date/time + note) → Toured → Applied → Lease signed / Passed. Upcoming tours are pinned at the top.
 - Open tabs pick up each other's changes within a few seconds.
 
 ## Deploy on Vercel
@@ -32,6 +34,6 @@ Set `DATABASE_URL` to use a real Postgres instead.
 |---|---|
 | Paste a link | Sites that serve their page to servers. Reads schema.org JSON-LD, OpenGraph tags and page text. |
 | 🔖 1-click bookmarklet | **Best for StreetEasy, Zillow, Apartments.com**, which block servers with bot checks. It runs in your own browser on the listing page and sends the details to the board. |
-| Paste page text | Phones, or anywhere the bookmarklet isn't available. Select all on the listing, copy, paste. |
+| Paste page text | When a site blocks the link (Apartments.com, StreetEasy, Zillow usually do). On the listing press ⌘A, ⌘C and paste into the same Add box. |
 
 Fields filled: title, address, unit, neighborhood, price, beds, baths, sq ft, broker fee / no fee, available date, photo, description, amenities.

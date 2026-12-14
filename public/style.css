@@ -134,3 +134,28 @@ main { max-width: 1000px; margin: 0 auto; padding: 16px; }
 .must input { width: auto; margin: 0; }
 .thresh { max-width: 120px; padding: 4px 8px; }
 @media (max-width: 640px) { .crit { grid-template-columns: 1fr 1fr; } .members { display: none; } }
+
+/* photos */
+.photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; }
+.photo-grid img { width: 100%; aspect-ratio: 4/3; object-fit: cover; border-radius: 8px; cursor: zoom-in; background: #e9e7e1; }
+.photo-grid img.broken { display: none; }
+.photo-add { aspect-ratio: 4/3; border: 2px dashed var(--line); border-radius: 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 22px; color: var(--muted); background: transparent; }
+.photo-add span { font-size: 11px; }
+.dropping { outline: 3px dashed var(--accent); outline-offset: 4px; border-radius: 10px; background: var(--accent-soft); }
+.drawer .hero { cursor: zoom-in; }
+.smart-add textarea { min-height: 110px; }
+.queued { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
+.qthumb { position: relative; }
+.qthumb img { width: 64px; height: 48px; object-fit: cover; border-radius: 6px; display: block; }
+.qthumb button { position: absolute; top: -6px; right: -6px; padding: 0 5px; border-radius: 50%; font-size: 11px; line-height: 16px; }
+.lightbox { position: fixed; inset: 0; z-index: 40; background: rgba(0,0,0,.88); display: flex; align-items: center; justify-content: center; }
+.lightbox img { max-width: 92vw; max-height: 82vh; border-radius: 6px; }
+.lb-nav { position: absolute; top: 50%; transform: translateY(-50%); font-size: 34px; background: rgba(255,255,255,.15); color: #fff; border: 0; padding: 4px 14px; }
+.lb-nav.prev { left: 14px; } .lb-nav.next { right: 14px; }
+.lb-close { position: absolute; top: 14px; right: 14px; background: rgba(255,255,255,.15); color: #fff; border: 0; }
+.lb-cap { position: absolute; bottom: 72px; left: 0; right: 0; text-align: center; color: #ddd; font-size: 13px; display: flex; gap: 10px; justify-content: center; align-items: center; }
+
+.vote.meh.on { background: #f1efe9; border-color: #9a968c; }
+.tours { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 6px; }
+.tours .tour { text-align: left; border: 0; background: var(--accent-soft); }
+.tours .when { font-weight: 700; color: var(--accent); }

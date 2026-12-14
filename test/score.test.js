@@ -46,3 +46,12 @@ test('drag rankings feed group opinion', () => {
   assert.equal(r[0].l.id, 2);
   assert.equal(r[0].avgPos, 1);
 });
+
+test('meh counts as voted but blocks a Match; passed places sink', () => {
+  const ls = [L(1, { votes: [up('A'), { user: 'B', value: 0 }] }), L(2, { stage: 'passed', votes: [up('A'), up('B')] }), L(3)];
+  const r = rankListings(ls, { criteria: {}, members: ['A', 'B'], rankings: {} });
+  assert.equal(r[0].l.id, 1);
+  assert.equal(r[0].match, false);
+  assert.deepEqual(r[0].waitingOn, []);
+  assert.equal(r.at(-1).l.id, 2);
+});

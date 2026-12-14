@@ -13,11 +13,11 @@ async function start(fetcher) {
     const res = await fetch(base + path, { method, headers: { 'content-type': 'application/json', 'x-user': user }, body: body ? JSON.stringify({ user, ...body }) : undefined });
     return { status: res.status, body: res.status === 204 ? null : await res.json().catch(() => null) };
   };
-  return { server, call };
+  return { server, call, base };
 }
 
 test('import -> approve -> vote, note, review, rank', async (t) => {
-  const { server, call } = await start(async () => ({ html: '<title>9 Elm St #2 in Astoria, Queens | StreetEasy</title><meta name="description" content="$2,700 1 bed 1 bath">', finalUrl: 'https://streeteasy.com/x' }));
+  const { server, call, base } = await start(async () => ({ html: '<title>9 Elm St #2 in Astoria, Queens | StreetEasy</title><meta name="description" content="$2,700 1 bed 1 bath">', finalUrl: 'https://streeteasy.com/x' }));
   t.after(() => server.close());
   const board = (await call('POST', '/api/boards', { name: 'Test' })).body;
   const v0 = (await call('GET', `/api/boards/${board.id}/version`)).body.version;
@@ -32,7 +32,9 @@ test('import -> approve -> vote, note, review, rank', async (t) => {
   const manual = (await call('POST', `/api/boards/${board.id}/listings`, { address: '1 Main St, Brooklyn', title: '1 Main St' })).body;
 
   assert.equal((await call('PUT', `/api/listings/${id}/vote`, { value: 1 })).status, 204);
-  await call('PUT', `/api/listings/${id}/vote`, { value: -1 }, 'Alex');
+  await call('PUT', `/api/listings/${id}/vote`, { value: 0 }, 'Alex'); // meh
+  await call('PATCH', `/api/listings/${id}`, { stage: 'tour_scheduled', tour_at: '2026-12-20T19:00:00Z', tour_note: 'Meet broker in lobby' });
+  assert.equal((await call('PATCH', `/api/listings/${id}`, { stage: 'bogus' })).body.stage, 'tour_scheduled');
   await call('POST', `/api/listings/${id}/comments`, { body: 'Ask about laundry' });
   await call('PUT', `/api/listings/${id}/review`, { rating: 4, body: 'Bright' });
   await call('PUT', `/api/boards/${board.id}/rankings`, { order: [manual.id, id] });
@@ -42,7 +44,10 @@ test('import -> approve -> vote, note, review, rank', async (t) => {
   assert.equal(l.status, 'approved');
   assert.equal(l.approved_by, 'Sam');
   assert.equal(l.price, 2650);
-  assert.equal(l.votes.length, 2);
+  assert.deepEqual(l.votes.map((v) => v.value).sort(), [0, 1]);
+  assert.equal(l.stage, 'tour_scheduled');
+  assert.equal(new Date(l.tour_at).toISOString(), '2026-12-20T19:00:00.000Z');
+  assert.equal(l.tour_note, 'Meet broker in lobby');
   assert.equal(l.comments[0].body, 'Ask about laundry');
   assert.equal(l.reviews[0].rating, 4);
   assert.deepEqual(s.rankings.Sam, [manual.id, id]);
@@ -52,6 +57,18 @@ test('import -> approve -> vote, note, review, rank', async (t) => {
   await call('PATCH', `/api/boards/${board.id}`, { criteria: { price: { weight: 3, must: true, value: 3000 }, dogs: { weight: 9 }, 'bad key': { weight: 1 } } });
   const crit = (await call('GET', `/api/boards/${board.id}`)).body.board.criteria;
   assert.deepEqual(crit, { price: { weight: 3, must: true, value: 3000 }, dogs: { weight: 3, must: false, value: null } });
+
+  // photos: upload bytes, serve them back, link external ones
+  const png = Buffer.from('89504e470d0a1a0a', 'hex');
+  const up = await fetch(`${base}/api/listings/${id}/photos`, { method: 'POST', body: png, headers: { 'content-type': 'image/png', 'x-user': 'Sam' } });
+  assert.equal(up.status, 201);
+  const { src } = await up.json();
+  const got = await fetch(base + src);
+  assert.equal(got.headers.get('content-type'), 'image/png');
+  assert.deepEqual(Buffer.from(await got.arrayBuffer()), png);
+  await call('POST', `/api/listings/${id}/photos`, { urls: ['https://img.example.com/a.jpg', 'https://img.example.com/a.jpg', 'javascript:alert(1)'] });
+  const photos = (await call('GET', `/api/boards/${board.id}`)).body.listings.find((x) => x.id === id).photos;
+  assert.deepEqual(photos.map((p) => p.src), [src, 'https://img.example.com/a.jpg']);
 
   // only the author can delete a note
   const cid = l.comments[0].id;
