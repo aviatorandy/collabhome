@@ -83,6 +83,12 @@ const SCHEMA = `
   ALTER TABLE boards ADD COLUMN IF NOT EXISTS fields JSONB NOT NULL DEFAULT '[]';
   ALTER TABLE listings ADD COLUMN IF NOT EXISTS extra JSONB NOT NULL DEFAULT '{}';
   ALTER TABLE listings ADD COLUMN IF NOT EXISTS max_occupants INTEGER;
+  -- v6: the photo link entered when a place is created is a real photo (counts toward the 2).
+  INSERT INTO photos (listing_id, "user", url, created_at)
+    SELECT l.id, l.added_by, l.image, l.created_at FROM listings l
+    WHERE l.image IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM photos p WHERE p.listing_id = l.id AND p.url = l.image)
+      AND (SELECT count(*) FROM photos p WHERE p.listing_id = l.id) < 2;
   CREATE TABLE IF NOT EXISTS rankings (
     board_id TEXT NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
     "user" TEXT NOT NULL,
@@ -230,7 +236,9 @@ export class Store {
       cols.push('extra'); vals.push(JSON.stringify(e));
     }
     const sql = `INSERT INTO listings (${cols.join(',')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(',')}) RETURNING *`;
-    return this.one(sql, vals);
+    const row = await this.one(sql, vals);
+    if (row.image) await this.addPhotoUrls(row.id, addedBy, [row.image]);
+    return row;
   }
   getListing(id) { return Number.isInteger(id) ? this.one('SELECT * FROM listings WHERE id = $1', [id]) : null; }
 
@@ -251,7 +259,9 @@ export class Store {
     if (!sets.length) return this.getListing(id);
     sets.push('updated_at = now()');
     vals.push(id);
-    return this.one(`UPDATE listings SET ${sets.join(', ')} WHERE id = $${vals.length} RETURNING *`, vals);
+    const row = await this.one(`UPDATE listings SET ${sets.join(', ')} WHERE id = $${vals.length} RETURNING *`, vals);
+    if (data.image && row?.image) await this.addPhotoUrls(row.id, user, [row.image]);
+    return row;
   }
   deleteListing(id) { return this.q('DELETE FROM listings WHERE id = $1', [id]); }
 
@@ -293,7 +303,11 @@ export class Store {
   getPhoto(id) {
     return Number.isInteger(id) ? this.one('SELECT p.*, l.board_id FROM photos p JOIN listings l ON l.id = p.listing_id WHERE p.id = $1', [id]) : null;
   }
-  deletePhoto(id) { return this.q('DELETE FROM photos WHERE id = $1', [id]); }
+  async deletePhoto(id) {
+    // If it was the listing's cover link, forget that too so it isn't added back.
+    await this.q('UPDATE listings l SET image = NULL FROM photos p WHERE p.id = $1 AND l.id = p.listing_id AND l.image = p.url', [id]);
+    return this.q('DELETE FROM photos WHERE id = $1', [id]);
+  }
 
   async setRanking(boardId, user, order) {
     const valid = new Set((await this.q('SELECT id FROM listings WHERE board_id = $1', [boardId])).map((r) => r.id));
@@ -319,7 +333,7 @@ export class Store {
       this.q('SELECT "user", listing_id FROM rankings WHERE board_id = $1 ORDER BY "user", position', [boardId]),
       this.q('SELECT name FROM members WHERE board_id = $1 ORDER BY joined_at', [boardId]),
       this.q(`SELECT p.id, p.listing_id, p."user", p.url, p.created_at FROM photos p JOIN listings l ON l.id = p.listing_id
-        WHERE l.board_id = $1 ORDER BY p.id`, [boardId]),
+        WHERE l.board_id = $1 ORDER BY p.created_at, p.id`, [boardId]),
     ]);
     const group = (rows) => {
       const m = new Map(listings.map((l) => [l.id, []]));

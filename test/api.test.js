@@ -72,6 +72,15 @@ test('import -> approve -> vote, note, review, rank', async (t) => {
   const third = await fetch(`${base}/api/listings/${id}/photos`, { method: 'POST', body: png, headers: { 'content-type': 'image/png', 'x-user': 'Sam' } });
   assert.equal(third.status, 409, 'max 2 photos per place');
 
+  // a photo link given when the place is created is a real photo, and deleting it keeps it gone
+  const withImg = (await call('POST', `/api/boards/${board.id}/listings`, { title: '9 Elm St', image: 'https://img.example.com/cover.jpg' })).body;
+  let pics = (await call('GET', `/api/boards/${board.id}`)).body.listings.find((x) => x.id === withImg.id).photos;
+  assert.deepEqual(pics.map((p) => p.src), ['https://img.example.com/cover.jpg']);
+  assert.equal((await call('DELETE', `/api/photos/${pics[0].id}`)).status, 204);
+  const after = (await call('GET', `/api/boards/${board.id}`)).body.listings.find((x) => x.id === withImg.id);
+  assert.equal(after.photos.length, 0);
+  assert.equal(after.image, null);
+
   // board-defined columns + merged per-place values
   await call('PATCH', `/api/boards/${board.id}`, { fields: [{ id: 'commute', label: 'Commute (min)', type: 'number' }, { id: 'bad id!', label: 'x' }, { id: 'lau', label: 'Laundry', type: 'weird' }] });
   await call('PATCH', `/api/listings/${id}`, { extra: { commute: 25 } });

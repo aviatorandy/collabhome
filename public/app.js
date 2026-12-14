@@ -696,7 +696,7 @@ function dropTarget(el, onFiles) {
 }
 
 function coverOf(l) { return safeUrl(l.image) || l.photos?.[0]?.src || null; }
-function photoList(l) { return [...new Set([safeUrl(l.image), ...(l.photos || []).map((p) => p.src)].filter(Boolean))]; }
+function photoList(l) { const srcs = (l.photos || []).map((p) => p.src); return srcs.length ? srcs : [safeUrl(l.image)].filter(Boolean); }
 
 // Card thumbnail with ‹ › to flip through a place's photos without opening it.
 const thumbIdx = new Map();
@@ -721,40 +721,67 @@ function thumbCycler(l) {
 
 function photoSection(l) {
   const room = MAX_PHOTOS - l.photos.length;
+  const picker = h('div');
+  // Both slots full: ask which photo the new one replaces, then delete it.
+  const makeRoom = () => new Promise((resolve) => {
+    const done = (p) => { picker.replaceChildren(); resolve(p); };
+    picker.replaceChildren(h('div', { class: 'replace-pick' },
+      h('b', {}, 'Both photo slots are full. Which one should the new photo replace?'),
+      h('div', { class: 'row', style: 'gap:10px;margin-top:8px' },
+        l.photos.map((p, i) => h('button', { type: 'button', class: 'replace-opt', onclick: () => done(p) },
+          h('img', { src: p.src, referrerpolicy: 'no-referrer', alt: '' }), h('span', {}, `Replace photo ${i + 1}`))),
+        h('button', { type: 'button', class: 'small ghost', onclick: () => done(null) }, 'Cancel'))));
+    picker.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  });
+  const ensureRoom = async () => {
+    if (room > 0) return true;
+    const old = await makeRoom();
+    if (!old) return false;
+    await ensureName();
+    await api('DELETE', `/api/photos/${old.id}`);
+    return true;
+  };
   const addFiles = async (files) => {
     if (!files.length) return;
-    if (room <= 0) return toast(`Up to ${MAX_PHOTOS} photos per place. Delete one first.`);
-    if (files.length > room) toast(`Only ${room === 1 ? 'the first photo' : `the first ${room}`} will be added (max ${MAX_PHOTOS})`);
-    files = files.slice(0, room);
+    if (room <= 0) files = files.slice(0, 1);
+    else if (files.length > room) { toast(`Only ${room === 1 ? 'the first photo' : `the first ${room}`} will be added (max ${MAX_PHOTOS})`); files = files.slice(0, room); }
+    if (!(await ensureRoom())) return;
     await ensureName();
     toast(`Uploading ${files.length} photo${files.length > 1 ? 's' : ''}…`);
     const n = await uploadPhotos(l.id, files);
-    if (n) toast(`Added ${n} photo${n > 1 ? 's' : ''}`);
+    if (n) toast(room > 0 ? `Added ${n} photo${n > 1 ? 's' : ''}` : 'Photo replaced');
     await refresh();
   };
   const grid = h('div', { class: 'photo-grid' },
     l.photos.map((p, i) => h('img', { src: p.src, loading: 'lazy', referrerpolicy: 'no-referrer', title: p.user ? `Added by ${p.user}` : '', onclick: () => lightbox(l, i), onerror: (e) => e.target.classList.add('broken') })),
     room > 0 ? h('button', { class: 'photo-add' + (l.photos.length ? '' : ' empty'), type: 'button', onclick: () => pickFiles(addFiles) }, '+', h('span', {}, 'Add photo')) : null);
   const sec = h('div', { class: 'section photo-section' },
-    h('h4', {}, `Photos (${l.photos.length}/${MAX_PHOTOS})`),
+    h('div', { class: 'row' }, h('h4', { class: 'spacer' }, `Photos (${l.photos.length}/${MAX_PHOTOS})`),
+      room <= 0 ? h('button', { type: 'button', class: 'small', onclick: () => pickFiles(addFiles) }, '↻ Replace a photo') : null),
     grid,
-    h('p', { class: 'small muted', style: 'margin:6px 0 0' }, room > 0 ? 'Drag a photo or screenshot here, paste with ⌘V / Ctrl+V, or tap + to pick one.' : 'To swap a photo, open it and tap Delete.'),
-    room > 0 ? photoUrlRow(l) : null);
+    h('p', { class: 'small muted', style: 'margin:6px 0 0' }, room > 0
+      ? 'Drag a photo or screenshot here, paste with ⌘V / Ctrl+V, or tap + to pick one.'
+      : 'Full. Drop, paste or link a new photo and you’ll pick which one it replaces.'),
+    photoUrlRow(l, ensureRoom),
+    picker);
   dropTarget(sec, addFiles);
   sec.pasteFiles = addFiles;
   return sec;
 }
 
 // Add a photo by pasting its web address (right-click a listing photo > Copy image address).
-function photoUrlRow(l) {
+function photoUrlRow(l, ensureRoom) {
   const input = h('input', { type: 'url', placeholder: 'Or paste a photo link: https://…', class: 'photo-url' });
   const add = async () => {
     const url = input.value.trim();
     if (!/^https?:\/\/\S+$/i.test(url)) { toast('Paste a link that starts with https://'); input.focus(); return; }
+    if (l.photos.some((p) => p.src === url)) { toast('That photo is already here'); return; }
+    const full = l.photos.length >= MAX_PHOTOS;
+    if (!(await ensureRoom())) return;
     await ensureName();
     const r = await api('POST', `/api/listings/${l.id}/photos`, { urls: [url] });
     input.value = '';
-    toast(r?.added ? 'Photo added' : 'That photo is already here');
+    toast(r?.added ? (full ? 'Photo replaced' : 'Photo added') : 'Couldn’t add that photo');
   };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
   return h('div', { class: 'row', style: 'margin-top:8px;gap:8px' }, input, h('button', { type: 'button', class: 'small', onclick: add }, 'Add link'));
