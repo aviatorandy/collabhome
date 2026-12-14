@@ -121,17 +121,12 @@ function route() {
 // ---------- home ----------
 function renderHome() {
   const name = h('input', { placeholder: 'Name your search, e.g. Brooklyn 2BR', maxlength: 500 });
-  const movein = h('input', { type: 'date', title: 'When do you need to move in?' });
-  const people = h('select', { title: 'How many people are moving in?' }, [1, 2, 3, 4, 5, 6].map((n) => h('option', { value: n }, n === 1 ? 'Just me' : `${n} people`)));
   const create = async () => {
     await ensureName();
     const v = name.value.trim();
     // Someone pasting a listing link here wants to add it, not name the board after it.
     if (isLink(v)) sessionStorage.setItem('ch:pendingAdd', v);
     const b = await api('POST', '/api/boards', { name: !v || isLink(v) ? 'Our apartment hunt' : v });
-    const criteria = { people: { weight: 0, must: true, value: Number(people.value) } };
-    if (movein.value) criteria.movein = { weight: 0, must: true, value: Number(movein.value.replaceAll('-', '')) };
-    await api('PATCH', `/api/boards/${b.id}`, { criteria }).catch(() => {});
     history.pushState({}, '', `/b/${b.id}`);
     route();
   };
@@ -147,14 +142,9 @@ function renderHome() {
     todoBox,
     boardsBox,
     h('div', { class: 'new-board' },
-      h('h4', {}, recent.length ? 'Start another search' : 'Start your search'),
-      name,
-      h('div', { class: 'row new-board-row' },
-        h('label', { class: 'small' }, 'Move-in date', movein),
-        h('label', { class: 'small' }, 'Who\'s moving', people),
-        h('button', { class: 'primary pill', onclick: create, style: 'white-space:nowrap;align-self:flex-end' }, 'Start a board'))),
-    h('div', { class: 'how' }, [['🔗', 'Save places', 'Paste a link, PDF or tap 🔖 on any listing'], ['🎯', 'Auto-sort', 'Must-haves rank them for you'], ['👍', 'Decide together', 'Vote, comment, drag your order'], ['🔑', 'Tour to keys', 'Track tours, applications, docs']]
-      .map(([i, t, d]) => h('div', {}, h('span', { class: 'how-i' }, i), h('b', {}, t), h('span', { class: 'muted small' }, d)))),
+      recent.length ? h('h4', {}, 'Start another search') : null,
+      h('div', { class: 'row' }, name, h('button', { class: 'primary pill', onclick: create, style: 'white-space:nowrap' }, 'Start a board'))),
+    h('p', { class: 'how' }, ['🔗 Save', '🎯 Sort', '👍 Decide', '🔑 Move in'].map((t, i) => [i ? h('span', { class: 'how-arrow' }, '→') : null, h('span', {}, t)])),
     h('p', { class: 'muted small install-tip' }, '📱 On iPhone: Share, then Add to Home Screen to use AptPilot like an app.'),
   ));
   if (recent.length) loadHomeBoards(recent, boardsBox, todoBox);
@@ -439,12 +429,12 @@ function voteButtons(l) {
 }
 
 const STAGES = [
-  ['interested', 'Shortlisted'], ['tour_requested', 'Tour requested'], ['tour_scheduled', 'Tour booked'],
+  ['interested', 'Saved'], ['tour_requested', 'Tour requested'], ['tour_scheduled', 'Tour booked'],
   ['toured', 'Toured'], ['applied', 'Applied'], ['approved', 'Approved'], ['signed', 'Lease signed 🎉'], ['unavailable', 'No units available'], ['passed', 'Passed'],
 ];
 // The pipeline: what's next at each stage.
 const PIPE = [
-  ['interested', 'Shortlisted', 'Request a tour'],
+  ['interested', 'Saved', 'Request a tour'],
   ['tour_requested', 'Tour requested', 'Get a time'],
   ['tour_scheduled', 'Tour booked', 'Go see it'],
   ['toured', 'Toured', 'Everyone review, then decide'],
@@ -458,14 +448,14 @@ const toLocalInput = (iso) => { if (!iso) return ''; const d = new Date(iso); re
 
 // Each stage has its own color, icon and stamp text.
 const STAGE_LOOK = {
-  interested: ['📌', 'Shortlisted', '#8a8a94'],
-  tour_requested: ['✉️', 'Asked for tour', '#c2620f'],
+  interested: ['📌', 'Saved', '#8a8a94'],
+  tour_requested: ['✉️', 'Tour requested', '#c2620f'],
   tour_scheduled: ['🗓', 'Tour booked', '#2563eb'],
-  toured: ['👀', 'Seen it', '#7c3aed'],
+  toured: ['👀', 'Toured', '#7c3aed'],
   applied: ['📝', 'Applied', '#4338ca'],
   approved: ['✅', 'Approved', '#15803d'],
-  signed: ['🔑', 'Ours!', '#db2777'],
-  passed: ['✋', 'Nope', '#dc2626'],
+  signed: ['🔑', 'Signed', '#db2777'],
+  passed: ['✋', 'Ruled out', '#dc2626'],
   unavailable: ['🚫', 'Gone', '#dc2626'],
 };
 const stageKey = (l) => l.stage || 'interested';
@@ -482,6 +472,7 @@ async function setStage(l, stage) {
 // The stamp on a card's photo. Tap it to move the place to the next stage.
 function stageStamp(l) {
   const k = stageKey(l);
+  if (k === 'interested') return null;
   const [icon, text] = STAGE_LOOK[k];
   const label = k === 'tour_scheduled' && l.tour_at ? `${icon} ${shortTour(l.tour_at)}` : `${icon} ${text}`;
   const next = nextStage(k);
@@ -634,7 +625,7 @@ const unitText = (l) => { const u = String(l.unit || '').replace(/^#\s*/, '').tr
 function card(l, { rank, info, draggable, isNew, pending: isPending }) {
   const avgRating = l.reviews.length ? l.reviews.reduce((s, r) => s + r.rating, 0) / l.reviews.length : null;
   const el = h('div', {
-    class: 'card' + (isPending ? ' pending' : ' staged'), style: isPending ? null : `--stage:${stageColor(l)}`, 'data-id': l.id, draggable: draggable ? 'true' : null,
+    class: 'card' + (isPending ? ' pending' : stageKey(l) === 'interested' ? '' : ' staged'), style: isPending ? null : `--stage:${stageColor(l)}`, 'data-id': l.id, draggable: draggable ? 'true' : null,
     onclick: () => (isPending ? openReview(l.id) : openDetail(l.id)),
   },
     h('div', { class: 'rank' },
@@ -1534,6 +1525,23 @@ document.addEventListener('click', (e) => {
 });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
-// Old per-deployment links (collabhome-abc123-….vercel.app) are frozen in time; send them to the live site.
-if (/^collabhome-[a-z0-9-]+\.vercel\.app$/.test(location.hostname)) location.replace(`https://collabhome.vercel.app${location.pathname}${location.search}`);
-route();
+// The app now lives at aptpilot.vercel.app. Old collabhome links forward there and bring
+// your name and recent boards along (browsers keep saved data per address).
+const HOME_HOST = 'aptpilot.vercel.app';
+const carryKeys = ['ch:name', 'ch:boards', 'ch:tab'];
+const moveIn = new URLSearchParams(location.search).get('move');
+if (moveIn) {
+  try {
+    const data = JSON.parse(decodeURIComponent(escape(atob(moveIn))));
+    if (data['ch:name'] && !localStorage.getItem('ch:name')) localStorage.setItem('ch:name', data['ch:name']);
+    const mine = JSON.parse(localStorage.getItem('ch:boards') || '[]');
+    const merged = [...mine, ...JSON.parse(data['ch:boards'] || '[]').filter((b) => !mine.some((m) => m.id === b.id))];
+    localStorage.setItem('ch:boards', JSON.stringify(merged.slice(0, 12)));
+  } catch {}
+  history.replaceState({}, '', location.pathname + location.hash);
+}
+if (/^collabhome(-[a-z0-9-]+)?\.vercel\.app$/.test(location.hostname)) {
+  const data = Object.fromEntries(carryKeys.map((k) => [k, localStorage.getItem(k)]).filter(([, v]) => v));
+  const q = Object.keys(data).length ? `?move=${encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify(data)))))}` : '';
+  location.replace(`https://${HOME_HOST}${location.pathname}${q}${location.hash}`);
+} else route();
