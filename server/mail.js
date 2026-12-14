@@ -1,6 +1,6 @@
 // Sends the sign-in email. Configure ONE of these in the Vercel project's environment variables:
 //   SMTP_USER + SMTP_PASS  (e.g. a Gmail address and a Gmail "app password"; delivers to anyone)
-//   RESEND_API_KEY + MAIL_FROM  (Resend; needs a verified domain to email people other than yourself)
+//   RESEND_API_KEY + RESEND_FROM  (Resend, same as betnow; needs a verified domain to email people other than yourself)
 // With neither set outside production, the link is printed to the console for local testing.
 import nodemailer from 'nodemailer';
 
@@ -27,7 +27,7 @@ export async function sendLoginEmail({ to, link, code }) {
     const r = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: { authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ from: process.env.MAIL_FROM || 'AptPilot <onboarding@resend.dev>', to: [to], subject, text, html }),
+      body: JSON.stringify({ from: process.env.RESEND_FROM || process.env.MAIL_FROM || 'AptPilot <onboarding@resend.dev>', to: [to], subject, text, html }),
     });
     if (!r.ok) throw new Error(`Resend ${r.status}: ${(await r.text()).slice(0, 200)}`);
     return;
