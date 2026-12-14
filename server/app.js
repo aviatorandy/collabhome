@@ -1,11 +1,11 @@
 import express from 'express';
 import { extractListing, htmlToParts, sourceFromUrl } from './extract.js';
 import { fetchPage, FetchError } from './fetcher.js';
-import { readScreenshot, visionEnabled } from './vision.js';
+import { MAX_PHOTOS } from './db.js';
 
 // `getStore` returns a Promise<Store>; created lazily so a serverless cold
 // start only connects when a request needs the database.
-export function createApp({ getStore, fetcher = fetchPage, vision = visionEnabled() ? readScreenshot : null }) {
+export function createApp({ getStore, fetcher = fetchPage }) {
   const app = express();
   app.use(express.json({ limit: '2mb' }));
   const MAX_PHOTO = 4 * 1024 * 1024; // Vercel caps request bodies at 4.5 MB; the browser shrinks photos first.
@@ -124,35 +124,6 @@ export function createApp({ getStore, fetcher = fetchPage, vision = visionEnable
     res.status(201).json(listing);
   });
 
-  // Screenshot import: the image becomes the place's reference photo, and
-  // Claude reads the listing details from it when ANTHROPIC_API_KEY is set.
-  app.post('/api/boards/:boardId/screenshot', express.raw({ type: 'image/*', limit: MAX_PHOTO }), loadBoard, needUser, async (req, res) => {
-    const mime = req.get('content-type');
-    if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: 'Send an image.' });
-    if (!/^image\/(jpeg|png|webp|gif)$/.test(mime)) return res.status(415).json({ error: 'Use a JPEG, PNG, WebP or GIF image.' });
-    let fields = {};
-    let autofilled = [];
-    let note;
-    if (!vision) {
-      note = 'Screenshot saved as the photo. Reading details from screenshots is not set up yet, so fill them in below.';
-    } else {
-      try {
-        const out = await vision(req.body, mime);
-        ({ fields, autofilled } = out);
-        note = out.isListing === false
-          ? 'This image does not look like a listing. The photo is saved; fill in the details below.'
-          : autofilled.length ? 'Read from your screenshot. Check the details before approving.' : 'Could not read details from the screenshot, so fill them in below.';
-      } catch (e) {
-        console.error('screenshot read failed', e);
-        note = 'Could not read the screenshot right now. The photo is saved; fill in the details below.';
-      }
-    }
-    const listing = await req.store.createListing(req.board.id, fields, { status: 'pending', addedBy: req.user, autofilled, importNote: note });
-    await req.store.addPhotoData(listing.id, req.user, mime, req.body);
-    await changed(req, req.board.id);
-    res.status(201).json(listing);
-  });
-
   app.patch('/api/listings/:listingId', loadListing, needUser, async (req, res) => {
     const updated = await req.store.updateListing(req.listing.id, req.body || {}, { user: req.user });
     await changed(req, req.listing.board_id);
@@ -203,6 +174,7 @@ export function createApp({ getStore, fetcher = fetchPage, vision = visionEnable
   // Photos: raw image body (already resized in the browser), or { urls: [...] }.
   app.post('/api/listings/:listingId/photos', express.raw({ type: 'image/*', limit: MAX_PHOTO }), loadListing, needUser, async (req, res) => {
     if (Buffer.isBuffer(req.body) && req.body.length) {
+      if (await req.store.photoCount(req.listing.id) >= MAX_PHOTOS) return res.status(409).json({ error: `Each place can have up to ${MAX_PHOTOS} photos. Delete one first.` });
       const mime = req.get('content-type');
       if (!/^image\/(jpeg|png|webp|gif)$/.test(mime)) return res.status(415).json({ error: 'Use a JPEG, PNG, WebP or GIF image.' });
       const row = await req.store.addPhotoData(req.listing.id, req.user, mime, req.body);

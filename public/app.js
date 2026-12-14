@@ -560,7 +560,7 @@ function shareBoard() {
 function bookmarkletCode() {
   const target = `${location.origin}/b/${state.boardId}`;
   // Runs on the listing page in the user's own browser, so bot walls don't apply.
-  const src = `(()=>{const m={};document.querySelectorAll('meta[property],meta[name],meta[itemprop]').forEach(e=>{const k=(e.getAttribute('property')||e.getAttribute('name')||e.getAttribute('itemprop')||'').toLowerCase();if(/^(og:|twitter:|description$|price)/.test(k)&&!(k in m))m[k]=(e.content||'').slice(0,2000)});const j=[...document.querySelectorAll('script[type="application/ld+json"]')].map(s=>s.textContent.slice(0,30000)).slice(0,8);const im=[...new Set([...document.images].filter(i=>i.naturalWidth>=500&&i.naturalHeight>=300).map(i=>i.currentSrc||i.src).filter(s=>/^https?:/.test(s)))].slice(0,15);const d={url:location.href,title:document.title,meta:m,jsonld:j,images:im,text:(document.querySelector('main')||document.body).innerText.slice(0,20000)};const b=btoa(unescape(encodeURIComponent(JSON.stringify(d))));window.open(${JSON.stringify(target)}+'#import='+b,'_blank')})()`;
+  const src = `(()=>{const m={};document.querySelectorAll('meta[property],meta[name],meta[itemprop]').forEach(e=>{const k=(e.getAttribute('property')||e.getAttribute('name')||e.getAttribute('itemprop')||'').toLowerCase();if(/^(og:|twitter:|description$|price)/.test(k)&&!(k in m))m[k]=(e.content||'').slice(0,2000)});const j=[...document.querySelectorAll('script[type="application/ld+json"]')].map(s=>s.textContent.slice(0,30000)).slice(0,8);const im=[...new Set([...document.images].filter(i=>i.naturalWidth>=500&&i.naturalHeight>=300).map(i=>i.currentSrc||i.src).filter(s=>/^https?:/.test(s)))].slice(0,2);const d={url:location.href,title:document.title,meta:m,jsonld:j,images:im,text:(document.querySelector('main')||document.body).innerText.slice(0,20000)};const b=btoa(unescape(encodeURIComponent(JSON.stringify(d))));window.open(${JSON.stringify(target)}+'#import='+b,'_blank')})()`;
   return 'javascript:' + encodeURIComponent(src);
 }
 
@@ -599,6 +599,7 @@ async function handleImportHash() {
 
 // ---------- photos ----------
 const isLink = (v) => /^https?:\/\//i.test(v) || /^(www\.)?[\w-]+(\.[\w-]+)+\/\S*$/.test(v);
+const MAX_PHOTOS = 2;
 const imageFiles = (list) => [...(list || [])].filter((f) => f.type?.startsWith('image/'));
 
 // Shrink to <=1600px JPEG in the browser so uploads stay small and fast.
@@ -670,8 +671,12 @@ function thumbCycler(l) {
 }
 
 function photoSection(l) {
+  const room = MAX_PHOTOS - l.photos.length;
   const addFiles = async (files) => {
     if (!files.length) return;
+    if (room <= 0) return toast(`Up to ${MAX_PHOTOS} photos per place. Delete one first.`);
+    if (files.length > room) toast(`Only ${room === 1 ? 'the first photo' : `the first ${room}`} will be added (max ${MAX_PHOTOS})`);
+    files = files.slice(0, room);
     await ensureName();
     toast(`Uploading ${files.length} photo${files.length > 1 ? 's' : ''}…`);
     const n = await uploadPhotos(l.id, files);
@@ -680,11 +685,11 @@ function photoSection(l) {
   };
   const grid = h('div', { class: 'photo-grid' },
     l.photos.map((p, i) => h('img', { src: p.src, loading: 'lazy', referrerpolicy: 'no-referrer', title: p.user ? `Added by ${p.user}` : '', onclick: () => lightbox(l, i), onerror: (e) => e.target.classList.add('broken') })),
-    h('button', { class: 'photo-add', type: 'button', onclick: () => pickFiles(addFiles) }, '+', h('span', {}, 'Add photos')));
+    room > 0 ? h('button', { class: 'photo-add', type: 'button', onclick: () => pickFiles(addFiles) }, '+', h('span', {}, 'Add photo')) : null);
   const sec = h('div', { class: 'section photo-section' },
-    h('h4', {}, `Photos (${l.photos.length})`),
+    h('h4', {}, `Photos (${l.photos.length}/${MAX_PHOTOS})`),
     grid,
-    h('p', { class: 'small muted', style: 'margin:6px 0 0' }, 'Drag photos or screenshots here, paste with ⌘V / Ctrl+V, or tap + to pick from your camera roll.'));
+    h('p', { class: 'small muted', style: 'margin:6px 0 0' }, room > 0 ? 'Drag a photo or screenshot here, paste with ⌘V / Ctrl+V, or tap + to pick one.' : 'Delete a photo (open it, then Delete) to swap in another.'));
   dropTarget(sec, addFiles);
   sec.pasteFiles = addFiles;
   return sec;
@@ -725,14 +730,21 @@ document.addEventListener('paste', (e) => {
 // One box for everything: a link, an address, the listing page's text, or photos.
 function showAdd(prefill = '') {
   let photos = [];
-  const box = h('textarea', { rows: 4, placeholder: 'Paste a listing link or type an address.\n\nSite blocked? Open the listing, press ⌘A then ⌘C, and paste the whole page here.\nPhotos and screenshots: paste or drop them too.' }, prefill);
+  const box = h('textarea', { rows: 4, placeholder: 'Paste a listing link or type an address.\n\nSite blocked? Open the listing, press ⌘A then ⌘C, and paste the whole page here.\nPhotos or screenshots (up to 2): paste or drop them too.' }, prefill);
   const thumbs = h('div', { class: 'queued' });
   const status = h('div');
   const go = h('button', { class: 'primary' }, 'Add');
+  const addQueued = (files) => {
+    const room = MAX_PHOTOS - photos.length;
+    if (files.length > room) toast(`Up to ${MAX_PHOTOS} photos per place`);
+    photos.push(...files.slice(0, Math.max(0, room)));
+    drawThumbs();
+    update();
+  };
   const drawThumbs = () => thumbs.replaceChildren(...photos.map((f, i) => {
     const url = URL.createObjectURL(f);
     return h('div', { class: 'qthumb' }, h('img', { src: url }), h('button', { type: 'button', title: 'Remove', onclick: () => { photos.splice(i, 1); drawThumbs(); update(); } }, '×'));
-  }), h('button', { type: 'button', class: 'small ghost', onclick: () => pickFiles((f) => { photos.push(...f); drawThumbs(); update(); }) }, '📷 Add photos'));
+  }), photos.length < MAX_PHOTOS ? h('button', { type: 'button', class: 'small ghost', onclick: () => pickFiles(addQueued) }, '📷 Add photos') : null);
   const read = () => {
     const v = box.value.trim();
     const url = (v.match(/https?:\/\/[^\s"'<>]+/) || [])[0] || (isLink(v) ? `https://${v}` : null);
@@ -744,7 +756,7 @@ function showAdd(prefill = '') {
   };
   const update = () => {
     const r = read();
-    go.textContent = { text: 'Autofill from pasted page', link: 'Autofill from link', address: 'Add by address', photos: photos.length > 1 ? 'Read first screenshot' : 'Read screenshot', empty: 'Add' }[r.kind];
+    go.textContent = { text: 'Autofill from pasted page', link: 'Autofill from link', address: 'Add by address', photos: 'Add with photos', empty: 'Add' }[r.kind];
   };
   const finish = async (listing, review) => {
     if (photos.length) { status.replaceChildren(h('p', { class: 'muted small' }, `Uploading ${photos.length} photo(s)…`)); await uploadPhotos(listing.id, photos); }
@@ -762,27 +774,12 @@ function showAdd(prefill = '') {
       status.replaceChildren(blockedHelp(e, body.url, box, photos));
     }
   };
-  // Images alone: the first is read as a listing screenshot and kept as its photo.
-  const fromScreenshot = async () => {
-    go.disabled = true;
-    status.replaceChildren(h('p', { class: 'muted small' }, 'Reading the screenshot…'));
-    try {
-      const blob = await shrink(photos[0], 2000);
-      const listing = await api('POST', `/api/boards/${state.boardId}/screenshot`, blob);
-      photos = photos.slice(1);
-      await finish(listing, true);
-    } catch (e) {
-      go.disabled = false;
-      status.replaceChildren(h('div', { class: 'note', style: 'margin-top:12px' }, h('b', {}, e.message)));
-    }
-  };
   go.onclick = async () => {
     await ensureName();
     const r = read();
     if (r.kind === 'empty') return box.focus();
     if (r.kind === 'text') return importWith({ pasted: r.text, url: r.url || undefined });
     if (r.kind === 'link') return importWith({ url: r.url });
-    if (r.kind === 'photos') return fromScreenshot();
     closeModal();
     manualAdd(r.kind === 'address' ? { address: r.address, title: r.address.split(',')[0] } : {}, photos);
   };
@@ -792,12 +789,10 @@ function showAdd(prefill = '') {
     const files = imageFiles(e.clipboardData?.files);
     if (!files.length) return;
     if (!e.clipboardData.getData('text/plain')) e.preventDefault();
-    photos.push(...files);
-    drawThumbs();
-    update();
+    addQueued(files);
   });
   const wrap = h('div', { class: 'smart-add' }, box, thumbs);
-  dropTarget(wrap, (f) => { photos.push(...f); drawThumbs(); update(); });
+  dropTarget(wrap, addQueued);
   showModal([
     h('h2', {}, 'Add a place'),
     wrap,

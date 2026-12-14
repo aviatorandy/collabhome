@@ -3,11 +3,10 @@ import assert from 'node:assert/strict';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { FetchError } from '../server/fetcher.js';
-import { cleanVision } from '../server/vision.js';
 
-async function start(fetcher, vision = null) {
+async function start(fetcher) {
   const store = openDb('memory');
-  const app = createApp({ getStore: () => store, fetcher, vision });
+  const app = createApp({ getStore: () => store, fetcher });
   const server = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = async (method, path, body, user = 'Sam') => {
@@ -70,6 +69,8 @@ test('import -> approve -> vote, note, review, rank', async (t) => {
   await call('POST', `/api/listings/${id}/photos`, { urls: ['https://img.example.com/a.jpg', 'https://img.example.com/a.jpg', 'javascript:alert(1)'] });
   const photos = (await call('GET', `/api/boards/${board.id}`)).body.listings.find((x) => x.id === id).photos;
   assert.deepEqual(photos.map((p) => p.src), [src, 'https://img.example.com/a.jpg']);
+  const third = await fetch(`${base}/api/listings/${id}/photos`, { method: 'POST', body: png, headers: { 'content-type': 'image/png', 'x-user': 'Sam' } });
+  assert.equal(third.status, 409, 'max 2 photos per place');
 
   // board-defined columns + merged per-place values
   await call('PATCH', `/api/boards/${board.id}`, { fields: [{ id: 'commute', label: 'Commute (min)', type: 'number' }, { id: 'bad id!', label: 'x' }, { id: 'lau', label: 'Laundry', type: 'weird' }] });
@@ -110,38 +111,3 @@ test('finds prefixed database URLs from the Vercel Neon integration', async () =
   assert.equal(databaseUrl({ DATABASE_URL_UNPOOLED: 'pg://d' }), null);
 });
 
-test('screenshot import: photo saved, details read when vision is on', async (t) => {
-  const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8cfc0f01f0005000201a1a4a3e40000000049454e44ae426082', 'hex');
-  let seen;
-  const { server, call, base } = await start(undefined, async (buf, mime) => {
-    seen = { len: buf.length, mime };
-    return cleanVision({ is_listing: true, title: '', address: '12 Oak St, Brooklyn, NY', unit: '3R', neighborhood: 'Bushwick', price: 2950, beds: 2, baths: 1, sqft: 0, url: '', available: '', no_fee: true, amenities: ['Dogs allowed', 'Spaceship'], description: '' });
-  });
-  t.after(() => server.close());
-  const board = (await call('POST', '/api/boards', { name: 'S' })).body;
-  const shot = (body, type = 'image/png') => fetch(`${base}/api/boards/${board.id}/screenshot`, { method: 'POST', body, headers: { 'content-type': type, 'x-user': 'Sam' } });
-
-  const res = await shot(png);
-  assert.equal(res.status, 201);
-  const l = await res.json();
-  assert.deepEqual(seen, { len: png.length, mime: 'image/png' });
-  assert.equal(l.status, 'pending');
-  assert.equal(l.price, 2950);
-  assert.equal(l.title, '12 Oak St');
-  assert.deepEqual(l.amenities, ['Dogs allowed']);
-  const state = (await call('GET', `/api/boards/${board.id}`)).body;
-  assert.equal(state.listings[0].photos.length, 1);
-  assert.equal((await shot(Buffer.from('hi'), 'text/plain')).status, 400);
-});
-
-test('screenshot import without vision still saves the photo', async (t) => {
-  const { server, call, base } = await start(undefined, null);
-  t.after(() => server.close());
-  const board = (await call('POST', '/api/boards', { name: 'S' })).body;
-  const res = await fetch(`${base}/api/boards/${board.id}/screenshot`, { method: 'POST', body: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), headers: { 'content-type': 'image/jpeg', 'x-user': 'Sam' } });
-  assert.equal(res.status, 201);
-  const l = await res.json();
-  assert.match(l.import_note, /not set up/);
-  const state = (await call('GET', `/api/boards/${board.id}`)).body;
-  assert.equal(state.listings[0].photos.length, 1);
-});

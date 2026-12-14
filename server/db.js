@@ -122,6 +122,8 @@ async function connect(url) {
 
 // Vercel's Neon integration may add a custom prefix (e.g. STORAGE_DATABASE_URL),
 // so accept any *DATABASE_URL / *POSTGRES_URL, preferring the unprefixed ones.
+export const MAX_PHOTOS = 2;
+
 export function databaseUrl(env = process.env) {
   if (env.DATABASE_URL || env.POSTGRES_URL) return env.DATABASE_URL || env.POSTGRES_URL;
   const key = Object.keys(env).sort().find((k) => /(^|_)DATABASE_URL$/.test(k) || /(^|_)POSTGRES_URL$/.test(k));
@@ -274,9 +276,13 @@ export class Store {
     [listingId, user, rating, String(body || '').slice(0, 4000)]);
   }
 
+  async photoCount(listingId) {
+    return Number((await this.one('SELECT count(*) AS n FROM photos WHERE listing_id = $1', [listingId])).n);
+  }
   async addPhotoUrls(listingId, user, urls) {
     const have = new Set((await this.q('SELECT url FROM photos WHERE listing_id = $1 AND url IS NOT NULL', [listingId])).map((r) => r.url));
-    const fresh = [...new Set(urls)].filter((u) => /^https?:\/\//i.test(u) && u.length < 2000 && !have.has(u)).slice(0, 20);
+    const room = MAX_PHOTOS - (await this.photoCount(listingId));
+    const fresh = [...new Set(urls)].filter((u) => /^https?:\/\//i.test(u) && u.length < 2000 && !have.has(u)).slice(0, Math.max(0, room));
     for (const u of fresh) await this.q('INSERT INTO photos (listing_id, "user", url) VALUES ($1, $2, $3)', [listingId, user, u]);
     return fresh.length;
   }
