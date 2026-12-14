@@ -6,11 +6,11 @@ import { randomBytes } from 'node:crypto';
 export const LISTING_FIELDS = [
   'title', 'address', 'unit', 'neighborhood', 'price', 'beds', 'baths', 'sqft',
   'url', 'image', 'source', 'description', 'available', 'no_fee', 'amenities', 'custom',
-  'stage', 'tour_at', 'tour_note',
+  'stage', 'tour_at', 'tour_note', 'max_occupants',
 ];
 export const STAGES = ['interested', 'tour_requested', 'tour_scheduled', 'toured', 'applied', 'signed', 'passed'];
 const JSON_FIELDS = new Set(['amenities', 'custom', 'autofilled']);
-const NUM_FIELDS = new Set(['price', 'beds', 'baths', 'sqft']);
+const NUM_FIELDS = new Set(['price', 'beds', 'baths', 'sqft', 'max_occupants']);
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS boards (
@@ -82,6 +82,7 @@ const SCHEMA = `
   -- v4: board-defined columns; values live in listings.extra keyed by field id
   ALTER TABLE boards ADD COLUMN IF NOT EXISTS fields JSONB NOT NULL DEFAULT '[]';
   ALTER TABLE listings ADD COLUMN IF NOT EXISTS extra JSONB NOT NULL DEFAULT '{}';
+  ALTER TABLE listings ADD COLUMN IF NOT EXISTS max_occupants INTEGER;
   CREATE TABLE IF NOT EXISTS rankings (
     board_id TEXT NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
     "user" TEXT NOT NULL,

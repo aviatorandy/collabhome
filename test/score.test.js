@@ -68,3 +68,11 @@ test('key amenities: yes/no/unknown chips round-trip, shared pet labels split', 
   assert.deepEqual(r.fails, ['No dogs']);
   assert.deepEqual(r.checks, ['Central A/C']);
 });
+
+test('group size must-have rules out places that allow fewer people', () => {
+  const ls = [L(1, { max_occupants: 2 }), L(2, { max_occupants: 4 }), L(3, {})];
+  const crit = { people: { must: true, value: 3 } };
+  assert.deepEqual(fitScore(ls[0], crit, ls).fails, ["Max 2 people (we're 3)"]);
+  assert.deepEqual(fitScore(ls[1], crit, ls).fails, []);
+  assert.deepEqual(fitScore(ls[2], crit, ls).checks, ['Max people allowed']);
+});

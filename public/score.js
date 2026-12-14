@@ -59,6 +59,7 @@ export const CRITERIA = [
   { key: 'beds', label: 'Bedrooms', kind: 'num', dir: 1, get: (l) => l.beds, must: 'Min beds', fmt: (v) => (v === 0 ? 'Studio' : `${v} bd`) },
   { key: 'baths', label: 'Bathrooms', kind: 'num', dir: 1, get: (l) => l.baths, must: 'Min baths', fmt: (v) => `${v} ba` },
   { key: 'ppsf', label: 'Value ($/ft²)', kind: 'num', dir: -1, get: (l) => (l.price && l.sqft ? l.price / l.sqft : null), must: 'Max $/ft²', fmt: (v) => `$${v.toFixed(2)}/ft²` },
+  { key: 'people', label: 'Max people allowed', kind: 'num', dir: 1, get: (l) => l.max_occupants ?? null, must: 'Our group size', fmt: (v) => `${v} ${v === 1 ? 'person' : 'people'}`, failText: (v, need) => `Max ${v} ${v === 1 ? 'person' : 'people'} (we're ${need})` },
   { key: 'rating', label: 'Our star reviews', kind: 'num', dir: 1, get: avgRating, must: 'Min stars', fmt: (v) => `${v.toFixed(1)}★` },
   { key: 'dogs', label: 'Dogs allowed', kind: 'bool', get: amenity('dogs') },
   { key: 'cats', label: 'Cats allowed', kind: 'bool', get: amenity('cats') },
@@ -101,7 +102,7 @@ export function fitScore(l, criteria, all) {
       const range = Math.max(hi - lo, Math.abs(hi) * 0.15, 1e-9);
       s = c.dir > 0 ? (100 * (v - lo)) / range : (100 * (hi - v)) / range;
       s = Math.max(0, Math.min(100, s));
-      if (cfg.must && cfg.value != null && (c.dir > 0 ? v < cfg.value : v > cfg.value)) fails.push(`${c.fmt(v)} (${c.dir > 0 ? 'min' : 'max'} ${c.fmt(cfg.value)})`);
+      if (cfg.must && cfg.value != null && (c.dir > 0 ? v < cfg.value : v > cfg.value)) fails.push(c.failText ? c.failText(v, cfg.value) : `${c.fmt(v)} (${c.dir > 0 ? 'min' : 'max'} ${c.fmt(cfg.value)})`);
     }
     if (cfg.weight) {
       const used = s ?? 50; // unknown counts as neutral

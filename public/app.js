@@ -88,7 +88,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal
 
 function askName() {
   return new Promise((resolve) => {
-    const input = h('input', { placeholder: 'e.g. Sam', value: me.name, maxlength: 40 });
+    const input = h('input', { placeholder: 'e.g. Andy', value: me.name, maxlength: 40 });
     const save = () => {
       const v = input.value.trim();
       if (!v) return input.focus();
@@ -392,7 +392,7 @@ function petChips(l) {
 }
 
 function factsLine(l) {
-  const bits = [bedsLabel(l.beds), l.baths != null ? `${fmtNum(l.baths)} ba` : null, l.sqft ? `${fmtNum(l.sqft)} ft²` : null].filter(Boolean);
+  const bits = [bedsLabel(l.beds), l.baths != null ? `${fmtNum(l.baths)} ba` : null, l.sqft ? `${fmtNum(l.sqft)} ft²` : null, l.max_occupants != null ? `👥 max ${l.max_occupants}` : null].filter(Boolean);
   return h('div', { class: 'facts' },
     l.price ? h('span', { class: 'price' }, fmtMoney(l.price)) : h('span', { class: 'muted' }, 'No price'),
     bits.length ? ` · ${bits.join(' · ')}` : '',
@@ -868,6 +868,7 @@ const FIELD_DEFS = [
   ['beds', 'Beds (0 = studio)', 'number'],
   ['baths', 'Baths', 'number'],
   ['sqft', 'Sq ft', 'number'],
+  ['max_occupants', 'Max people allowed', 'number'],
   ['no_fee', 'Broker fee', 'fee'],
   ['url', 'Listing link', 'url', 'full'],
   ['image', 'Photo URL', 'url', 'full'],
@@ -1022,6 +1023,7 @@ function openDetail(id, { edit = false } = {}) {
       ['Price per ft²', l.price && l.sqft ? `$${(l.price / l.sqft).toFixed(2)}` : null],
       ['Broker fee', l.no_fee === true ? 'No fee' : l.no_fee === false ? 'Yes' : null],
       ['Available', l.available],
+      ['Max people', l.max_occupants != null ? String(l.max_occupants) : null],
       ...boardFields().map((f) => [f.label, f.type === 'link' && safeUrl(l.extra?.[f.id]) ? h('a', { href: l.extra[f.id], target: '_blank', rel: 'noopener noreferrer' }, 'Open ↗') : (fmtExtra(f, l.extra?.[f.id]) || h('span', { class: 'muted' }, '—'))]),
       ...l.custom.map((c) => [c.key || 'Note', c.value]),
     ].filter(([, v]) => v);
