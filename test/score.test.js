@@ -70,18 +70,20 @@ test('key amenities: yes/no/unknown chips round-trip, shared pet labels split', 
 });
 
 test('group size must-have rules out places that allow fewer people', () => {
-  const ls = [L(1, { max_occupants: 2 }), L(2, { max_occupants: 4 }), L(3, {})];
+  const ls = [L(1, { max_occupants: 1 }), L(2, { max_occupants: 4 }), L(3, {})];
   const crit = { people: { must: true, value: 3 } };
-  assert.deepEqual(fitScore(ls[0], crit, ls).fails, ["Max 2 people (we're 3)"]);
+  assert.deepEqual(fitScore(ls[0], crit, ls).fails, ["Max 1 person (we're 3)"]);
   assert.deepEqual(fitScore(ls[1], crit, ls).fails, []);
   assert.deepEqual(fitScore(ls[2], crit, ls).checks, ['Max people allowed']);
 });
 
-test('max people: 0 means no limit and never rules a place out', () => {
+test('max people: 2+, no max (0) and N/A (99) never rule a place out', () => {
   const crit = { people: { must: true, value: 3 } };
-  const r = fitScore(L(1, { max_occupants: 0 }), crit, []);
-  assert.deepEqual(r.fails, []);
-  assert.deepEqual(r.checks, []);
+  for (const v of [0, 2, 99]) {
+    const r = fitScore(L(1, { max_occupants: v }), crit, []);
+    assert.deepEqual(r.fails, []);
+    assert.deepEqual(r.checks, []);
+  }
 });
 
 test('all utilities included counts for each utility', () => {

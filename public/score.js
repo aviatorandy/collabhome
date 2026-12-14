@@ -99,8 +99,8 @@ export const CRITERIA = [
   { key: 'beds', label: 'Bedrooms', kind: 'num', dir: 1, get: (l) => l.beds, must: 'Min beds', fmt: (v) => (v === 0 ? 'Studio' : `${v} bd`) },
   { key: 'baths', label: 'Bathrooms', kind: 'num', dir: 1, get: (l) => l.baths, must: 'Min baths', fmt: (v) => `${v} ba` },
   { key: 'ppsf', label: 'Value ($/ft²)', kind: 'num', dir: -1, get: (l) => (l.price && l.sqft ? l.price / l.sqft : null), must: 'Max $/ft²', fmt: (v) => `$${v.toFixed(2)}/ft²` },
-  // max_occupants 0 = no limit (N/A)
-  { key: 'people', label: 'Max people allowed', kind: 'num', dir: 1, get: (l) => (l.max_occupants === 0 ? 99 : l.max_occupants ?? null), must: 'Our group size', fmt: (v) => (v >= 99 ? 'No limit' : `${v} ${v === 1 ? 'person' : 'people'}`), failText: (v, need) => `Max ${v} ${v === 1 ? 'person' : 'people'} (we're ${need})` },
+  // max_occupants: 0 = no max, 99 = N/A (both fine), 2 = "2+"
+  { key: 'people', label: 'Max people allowed', kind: 'num', dir: 1, get: (l) => (l.max_occupants === 0 ? 99 : l.max_occupants === 2 ? 98 : l.max_occupants ?? null), must: 'Our group size', fmt: (v) => (v >= 99 ? 'No limit' : v === 98 ? '2+ people' : `${v} ${v === 1 ? 'person' : 'people'}`), failText: (v, need) => `Max ${v} ${v === 1 ? 'person' : 'people'} (we're ${need})` },
   { key: 'income', label: 'Income needed', kind: 'num', dir: -1, get: (l) => (l.price ? l.price * (l.income_x || INCOME_X_DEFAULT) : null), must: 'Our combined yearly income', fmt: money, failText: (v, have) => `Needs ${money(v)}/yr income (we have ${money(have)})` },
   { key: 'movein', label: 'Available by our move-in date', kind: 'num', dir: -1, get: (l) => availableDay(l.available), must: 'Our move-in date', fmt: fmtDay, failText: (v, want) => `Available ${fmtDay(v)} (we move ${fmtDay(want)})` },
   { key: 'lease', label: 'Lease length', kind: 'num', dir: -1, get: (l) => l.lease_months ?? null, must: 'Max months', fmt: (v) => (v === 0 ? 'Month-to-month' : `${v} mo`), failText: (v, max) => `${v}-month lease (max ${max})` },

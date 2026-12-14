@@ -404,7 +404,7 @@ function petChips(l) {
 }
 
 function factsLine(l) {
-  const bits = [bedsLabel(l.beds), l.baths != null ? `${fmtNum(l.baths)} ba` : null, l.sqft ? `${fmtNum(l.sqft)} ft²` : null, l.max_occupants === 0 ? '👥 no limit' : l.max_occupants != null ? `👥 max ${l.max_occupants}` : null].filter(Boolean);
+  const bits = [bedsLabel(l.beds), l.baths != null ? `${fmtNum(l.baths)} ba` : null, l.sqft ? `${fmtNum(l.sqft)} ft²` : null, peopleText(l.max_occupants, '👥 ')].filter(Boolean);
   return h('div', { class: 'facts' },
     l.price ? h('span', { class: 'price' }, fmtMoney(l.price)) : h('span', { class: 'muted' }, 'No price'),
     bits.length ? ` · ${bits.join(' · ')}` : '',
@@ -964,6 +964,13 @@ function blockedHelp(err, url, box, photos) {
 }
 const hostLabel = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return null; } };
 
+function peopleText(v, pre = '') {
+  if (v == null) return null;
+  if (v === 0) return pre + 'no max';
+  if (v >= 99) return pre + 'N/A';
+  return pre + (v === 1 ? 'max 1' : v === 2 ? '2+ OK' : `max ${v}`);
+}
+
 // ---------- listing form (shared by review, manual add, edit) ----------
 const FIELD_DEFS = [
   ['title', 'Title / building', 'text', 'full'],
@@ -998,8 +1005,13 @@ function listingForm(l = {}, { highlight = [], save = null, reopen = null } = {}
       input = h('select', {}, h('option', { value: '' }, 'Unknown'), h('option', { value: 'true' }, 'No fee'), h('option', { value: 'false' }, 'Has broker fee'));
       input.value = l[key] === true ? 'true' : l[key] === false ? 'false' : '';
     } else if (type === 'people') {
-      input = h('select', {}, [['', 'Unknown'], ['0', 'No limit (N/A)'], ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => [String(n), `${n} ${n === 1 ? 'person' : 'people'}`])]
-        .map(([v, t]) => h('option', { value: v, selected: String(l[key] ?? '') === v }, t)));
+      // Tap to pick, tap again to clear (= unknown). Stored: 1, 2 (2+), 0 (no max), 99 (N/A).
+      let cur = l[key] == null ? '' : String(l[key]);
+      if (cur && !['1', '2', '0', '99'].includes(cur)) cur = +cur >= 2 ? '2' : cur;
+      const opts = [['1', '1'], ['2', '2+'], ['0', 'No max'], ['99', 'N/A']];
+      const btns = opts.map(([v, t]) => h('button', { type: 'button', class: cur === v ? 'on' : '', onclick: () => { cur = cur === v ? '' : v; btns.forEach((b, i) => b.classList.toggle('on', opts[i][0] === cur)); } }, t));
+      input = h('div', { class: 'seg people-pick' }, ...btns);
+      Object.defineProperty(input, 'value', { get: () => cur });
     } else if (type === 'lease') {
       input = h('select', {}, [['', 'Unknown'], ['0', 'Month-to-month'], ...[6, 12, 13, 18, 24, 36].map((n) => [String(n), `${n} months`])]
         .map(([v, t]) => h('option', { value: v, selected: String(l[key] ?? '') === v }, t)));
@@ -1144,7 +1156,7 @@ function openDetail(id, { edit = false } = {}) {
       ['Move-in cost', l.move_in_cost ? fmtMoney(l.move_in_cost) : null],
       ['Application fee', l.app_fee != null ? fmtMoney(l.app_fee) : null],
       ['Income needed', l.price ? `${fmtMoney(l.price * (l.income_x || INCOME_X_DEFAULT))}/yr (${l.income_x || INCOME_X_DEFAULT}× rent${l.income_x ? '' : ', typical'})` : null],
-      ['Max people', l.max_occupants === 0 ? 'No limit' : l.max_occupants != null ? String(l.max_occupants) : null],
+      ['Max people', peopleText(l.max_occupants)],
       ...boardFields().map((f) => [f.label, f.type === 'link' && safeUrl(l.extra?.[f.id]) ? h('a', { href: l.extra[f.id], target: '_blank', rel: 'noopener noreferrer' }, 'Open ↗') : (fmtExtra(f, l.extra?.[f.id]) || h('span', { class: 'muted' }, '—'))]),
       ...l.custom.map((c) => [c.key || 'Note', c.value]),
     ].filter(([, v]) => v);
