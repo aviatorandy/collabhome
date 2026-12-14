@@ -99,8 +99,12 @@ async function connect(url) {
   };
 }
 
-export function databaseUrl() {
-  return process.env.DATABASE_URL || process.env.POSTGRES_URL || null;
+// Vercel's Neon integration may add a custom prefix (e.g. STORAGE_DATABASE_URL),
+// so accept any *DATABASE_URL / *POSTGRES_URL, preferring the unprefixed ones.
+export function databaseUrl(env = process.env) {
+  if (env.DATABASE_URL || env.POSTGRES_URL) return env.DATABASE_URL || env.POSTGRES_URL;
+  const key = Object.keys(env).sort().find((k) => /(^|_)DATABASE_URL$/.test(k) || /(^|_)POSTGRES_URL$/.test(k));
+  return key ? env[key] : null;
 }
 
 export async function openDb(url = databaseUrl()) {

@@ -73,3 +73,10 @@ test('server-side fetch refuses private addresses', async () => {
   await assert.rejects(fetchPage('http://127.0.0.1:22/'), /Private network/);
   await assert.rejects(fetchPage('file:///etc/passwd'), /http/);
 });
+
+test('finds prefixed database URLs from the Vercel Neon integration', async () => {
+  const { databaseUrl } = await import('../server/db.js');
+  assert.equal(databaseUrl({ STORAGE_DATABASE_URL: 'pg://a' }), 'pg://a');
+  assert.equal(databaseUrl({ DATABASE_URL: 'pg://b', X_POSTGRES_URL: 'pg://c' }), 'pg://b');
+  assert.equal(databaseUrl({ DATABASE_URL_UNPOOLED: 'pg://d' }), null);
+});
