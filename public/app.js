@@ -114,31 +114,129 @@ const state = { boardId: null, board: null, listings: [], rankings: {}, members:
 function route() {
   const m = location.pathname.match(/^\/b\/([a-z0-9]+)/);
   if (m) loadBoard(m[1]);
+  else if (location.pathname === '/feedback') renderFeedbackPage();
   else renderHome();
 }
 
 // ---------- home ----------
 function renderHome() {
   const name = h('input', { placeholder: 'Name your search, e.g. Brooklyn 2BR', maxlength: 500 });
+  const movein = h('input', { type: 'date', title: 'When do you need to move in?' });
+  const people = h('select', { title: 'How many people are moving in?' }, [1, 2, 3, 4, 5, 6].map((n) => h('option', { value: n }, n === 1 ? 'Just me' : `${n} people`)));
   const create = async () => {
     await ensureName();
     const v = name.value.trim();
     // Someone pasting a listing link here wants to add it, not name the board after it.
     if (isLink(v)) sessionStorage.setItem('ch:pendingAdd', v);
     const b = await api('POST', '/api/boards', { name: !v || isLink(v) ? 'Our apartment hunt' : v });
+    const criteria = { people: { weight: 0, must: true, value: Number(people.value) } };
+    if (movein.value) criteria.movein = { weight: 0, must: true, value: Number(movein.value.replaceAll('-', '')) };
+    await api('PATCH', `/api/boards/${b.id}`, { criteria }).catch(() => {});
     history.pushState({}, '', `/b/${b.id}`);
     route();
   };
   name.addEventListener('keydown', (e) => { if (e.key === 'Enter') create(); });
   const recent = JSON.parse(localStorage.getItem('ch:boards') || '[]');
-  $app().replaceChildren(h('div', { class: 'hero-home' },
+  const boardsBox = h('div', { class: 'home-boards' });
+  const todoBox = h('div', {});
+
+  $app().replaceChildren(h('div', { class: 'hero-home' + (recent.length ? ' has-boards' : '') },
     h('h1', {}, 'APTPILOT'),
     h('p', { class: 'tagline' }, 'Your apartment search on autopilot.'),
-    h('p', { class: 'muted' }, 'Save listings from any site, let your must-haves sort them, and track every place from tour to keys. Solo or together.'),
-    h('div', { class: 'row', style: 'margin:22px 0' }, name, h('button', { class: 'primary pill', onclick: create, style: 'white-space:nowrap' }, 'Start a board')),
-    recent.length ? h('div', {}, h('h4', { class: 'muted' }, 'Your boards'),
-      h('ul', {}, recent.map((b) => h('li', {}, h('a', { href: `/b/${b.id}` }, b.name))))) : null,
+    recent.length ? null : h('p', { class: 'muted' }, 'Save listings from any site, let your must-haves sort them, and track every place from tour to keys. Solo or together.'),
+    todoBox,
+    boardsBox,
+    h('div', { class: 'new-board' },
+      h('h4', {}, recent.length ? 'Start another search' : 'Start your search'),
+      name,
+      h('div', { class: 'row new-board-row' },
+        h('label', { class: 'small' }, 'Move-in date', movein),
+        h('label', { class: 'small' }, 'Who\'s moving', people),
+        h('button', { class: 'primary pill', onclick: create, style: 'white-space:nowrap;align-self:flex-end' }, 'Start a board'))),
+    h('div', { class: 'how' }, [['🔗', 'Save places', 'Paste a link, PDF or tap 🔖 on any listing'], ['🎯', 'Auto-sort', 'Must-haves rank them for you'], ['👍', 'Decide together', 'Vote, comment, drag your order'], ['🔑', 'Tour to keys', 'Track tours, applications, docs']]
+      .map(([i, t, d]) => h('div', {}, h('span', { class: 'how-i' }, i), h('b', {}, t), h('span', { class: 'muted small' }, d)))),
+    h('p', { class: 'muted small install-tip' }, '📱 On iPhone: Share, then Add to Home Screen to use AptPilot like an app.'),
   ));
+  if (recent.length) loadHomeBoards(recent, boardsBox, todoBox);
+}
+
+function daysUntil(ymd) {
+  if (!ymd) return null;
+  const s = String(ymd);
+  const d = new Date(+s.slice(0, 4), +s.slice(4, 6) - 1, +s.slice(6, 8));
+  const t = new Date(); t.setHours(0, 0, 0, 0);
+  return Math.round((d - t) / 86400000);
+}
+
+async function loadHomeBoards(recent, boardsBox, todoBox) {
+  const states = (await Promise.all(recent.map((b) => fetch(`/api/boards/${b.id}`, { headers: { 'x-user': encodeURIComponent(me.name) } })
+    .then((r) => (r.ok ? r.json() : null)).catch(() => null)))).filter(Boolean);
+  const todos = [];
+  const now = Date.now();
+  const cards = states.map((s) => {
+    const b = s.board;
+    const go = `/b/${b.id}`;
+    const ls = s.listings.filter((l) => l.status === 'approved');
+    const live = ls.filter((l) => !['passed', 'unavailable'].includes(l.stage));
+    const count = (k) => ls.filter((l) => stageKey(l) === k).length;
+    const add = (icon, text, l) => todos.push({ icon, text, board: b.name, href: l ? `${go}#l${l.id}` : go });
+    const title = (l) => l.title || l.address || 'a place';
+    for (const l of live) {
+      if (l.tour_at && new Date(l.tour_at).getTime() > now) add('🗓', `Tour ${title(l)}, ${fmtTour(l.tour_at)}`, l);
+      if (me.name && !l.votes.some((v) => v.user === me.name)) add('👍', `Vote on ${title(l)}`, l);
+      if (me.name && l.stage === 'toured' && !l.reviews.some((r) => r.user === me.name)) add('⭐', `Review ${title(l)} after your tour`, l);
+      if (l.stage === 'approved') add('🔑', `Sign the lease for ${title(l)}`, l);
+    }
+    const pend = s.listings.filter((l) => l.status === 'pending').length;
+    if (pend) todos.push({ icon: '📝', text: `Check ${pend} imported place${pend > 1 ? 's' : ''}`, board: b.name, href: `${go}#review` });
+    const myDocs = (b.docs || {})[me.name] || [];
+    const docsDue = live.some((l) => ['tour_scheduled', 'toured', 'applied'].includes(l.stage));
+    if (me.name && docsDue && myDocs.length < DOC_LIST.length) todos.push({ icon: '📄', text: `Get your rental docs ready (${myDocs.length}/${DOC_LIST.length})`, board: b.name, href: `${go}#docs` });
+    const days = daysUntil(b.criteria?.movein?.value);
+    return h('a', { class: 'home-board', href: go },
+      h('div', { class: 'row', style: 'justify-content:space-between;align-items:flex-start' },
+        h('b', { class: 'hb-name' }, b.name),
+        days == null ? null : h('span', { class: 'countdown' + (days < 14 ? ' soon' : '') }, days < 0 ? 'Move-in passed' : days === 0 ? 'Move-in today' : h('span', {}, h('b', {}, days), ` day${days === 1 ? '' : 's'} to move-in`))),
+      h('div', { class: 'members' }, s.members.map((m) => h('span', { class: 'avatar' + (m === me.name ? ' me' : '') }, m.slice(0, 1).toUpperCase()))),
+      h('div', { class: 'hb-bar' }, PIPE.map(([k]) => {
+        const n = count(k);
+        return n ? h('span', { style: `flex:${n};background:${STAGE_LOOK[k][2]}`, title: `${STAGE_LOOK[k][1]}: ${n}` }) : null;
+      })),
+      h('div', { class: 'muted small' }, live.length ? `${live.length} in play · ${count('toured')} toured · ${count('applied') + count('approved')} applied` : 'No places yet'));
+  });
+  boardsBox.replaceChildren(states.length ? h('h4', {}, 'Your searches') : null, ...cards);
+  const top = todos.slice(0, 6);
+  todoBox.replaceChildren(top.length ? h('div', { class: 'todo' }, h('h4', {}, 'Up next'),
+    top.map((t) => h('a', { class: 'todo-row', href: t.href }, h('span', {}, t.icon), h('span', {}, t.text, states.length > 1 ? h('span', { class: 'muted small' }, ` · ${t.board}`) : null))),
+    todos.length > top.length ? h('div', { class: 'muted small' }, `+${todos.length - top.length} more`) : null) : null);
+}
+
+// ---------- rental documents ----------
+const DOC_LIST = [['paystubs', 'Last 2 pay stubs'], ['taxes', 'Last tax return or W-2'], ['bank', 'Last 2 bank statements'], ['id', 'Photo ID'], ['employer', 'Employment or offer letter'], ['guarantor', 'Guarantor docs (if using one)']];
+function showDocs() {
+  const docs = state.board.docs || {};
+  const people = [...new Set([...state.members, me.name].filter(Boolean))];
+  const body = h('div', {});
+  const draw = () => body.replaceChildren(...people.map((p) => {
+    const have = new Set(docs[p] || []);
+    const mine = p === me.name;
+    return h('div', { class: 'doc-person' },
+      h('h4', {}, mine ? `${p} (you)` : p, h('span', { class: 'muted small' }, ` · ${have.size}/${DOC_LIST.length} ready`)),
+      DOC_LIST.map(([k, label]) => h('label', { class: 'doc-row' + (mine ? '' : ' ro') },
+        h('input', { type: 'checkbox', checked: have.has(k), disabled: !mine, onchange: async (e) => {
+          e.target.checked ? have.add(k) : have.delete(k);
+          docs[p] = [...have];
+          draw();
+          await api('PATCH', `/api/boards/${state.boardId}`, { docs: { [p]: docs[p] } }).catch((err) => toast(err.message));
+        } }), label)));
+  }));
+  draw();
+  showModal([
+    h('h2', {}, '📄 Rental documents'),
+    h('p', { class: 'muted small' }, 'Good places go fast. Have these ready before you tour so you can apply the same day. Tick yours off; everyone sees who is ready.'),
+    body,
+    h('div', { class: 'row', style: 'margin-top:14px;justify-content:flex-end' }, h('button', { class: 'primary', onclick: closeModal }, 'Done')),
+  ]);
 }
 
 // ---------- board ----------
@@ -183,6 +281,13 @@ async function loadBoard(id) {
   await refresh();
   startPolling();
   handleImportHash();
+  const jump = location.hash.match(/^#(l(\d+)|docs|review)$/);
+  if (jump) {
+    history.replaceState({}, '', location.pathname);
+    if (jump[2]) openDetail(+jump[2]);
+    else if (jump[1] === 'docs') showDocs();
+    else { state.tab = 'review'; render(); }
+  }
   const pendingAdd = sessionStorage.getItem('ch:pendingAdd');
   if (pendingAdd) { sessionStorage.removeItem('ch:pendingAdd'); showAdd(pendingAdd); }
 }
@@ -244,6 +349,7 @@ function render() {
       h('span', { class: 'spacer' }),
       h('button', { class: 'pill hide-sm', onclick: showCriteria }, '🎯 criteria'),
       h('button', { class: 'pill', onclick: shareBoard }, '🔗 invite'),
+      h('button', { class: 'pill hide-sm', onclick: showDocs }, '📄 docs'),
       h('button', { class: 'pill hide-sm', onclick: showBookmarklet }, '🔖 import button'),
       h('button', { class: 'primary pill', onclick: () => showAdd() }, '+ add place'),
     )),
@@ -350,6 +456,46 @@ const stageLabel = (k) => (STAGES.find(([v]) => v === k) || STAGES[0])[1];
 const fmtTour = (iso) => new Date(iso).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const toLocalInput = (iso) => { if (!iso) return ''; const d = new Date(iso); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
 
+// Each stage has its own color, icon and stamp text.
+const STAGE_LOOK = {
+  interested: ['📌', 'Shortlisted', '#8a8a94'],
+  tour_requested: ['✉️', 'Asked for tour', '#c2620f'],
+  tour_scheduled: ['🗓', 'Tour booked', '#2563eb'],
+  toured: ['👀', 'Seen it', '#7c3aed'],
+  applied: ['📝', 'Applied', '#4338ca'],
+  approved: ['✅', 'Approved', '#15803d'],
+  signed: ['🔑', 'Ours!', '#db2777'],
+  passed: ['✋', 'Nope', '#dc2626'],
+  unavailable: ['🚫', 'Gone', '#dc2626'],
+};
+const stageKey = (l) => l.stage || 'interested';
+const stageColor = (l) => STAGE_LOOK[stageKey(l)][2];
+const nextStage = (k) => { const i = PIPE.findIndex(([x]) => x === k); return i >= 0 && i < PIPE.length - 1 ? PIPE[i + 1][0] : null; };
+const shortTour = (iso) => new Date(iso).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+
+async function setStage(l, stage) {
+  await ensureName();
+  await api('PATCH', `/api/listings/${l.id}`, { stage });
+  toast(`${STAGE_LOOK[stage][0]} ${stageLabel(stage)}`);
+}
+
+// The stamp on a card's photo. Tap it to move the place to the next stage.
+function stageStamp(l) {
+  const k = stageKey(l);
+  const [icon, text] = STAGE_LOOK[k];
+  const label = k === 'tour_scheduled' && l.tour_at ? `${icon} ${shortTour(l.tour_at)}` : `${icon} ${text}`;
+  const next = nextStage(k);
+  return h('button', {
+    type: 'button', class: `stamp stamp-${k}`, style: `--stage:${STAGE_LOOK[k][2]}`,
+    title: next ? `Tap to move to ${stageLabel(next)}` : stageLabel(k),
+    onclick: (e) => {
+      e.stopPropagation();
+      if (!next) return openDetail(l.id);
+      if (confirm(`Move “${l.title || l.address || 'this place'}” to ${stageLabel(next)}?`)) setStage(l, next);
+    },
+  }, label);
+}
+
 function stageChip(l) {
   if (!l.stage || l.stage === 'interested') return null;
   const cls = { tour_scheduled: 'good', approved: 'good', signed: 'match', passed: 'bad', tour_requested: 'warn' }[l.stage] || '';
@@ -401,24 +547,34 @@ function renderPipeline() {
       col('passed', 'Ruled out', ruled, 'out')));
 }
 
+// One-tap stage buttons at the top of a place.
+function stageStepper(l) {
+  const cur = stageKey(l);
+  return h('div', { class: 'stepper', role: 'group', 'aria-label': 'Stage' },
+    PIPE.map(([k, label]) => {
+      const [icon] = STAGE_LOOK[k];
+      return h('button', { type: 'button', class: 'step' + (k === cur ? ' on' : ''), style: `--stage:${STAGE_LOOK[k][2]}`,
+        onclick: () => { if (k !== cur) setStage(l, k); } }, `${icon} ${label}`);
+    }));
+}
+
+// Tour time and note. Shown once a tour is requested or booked (or a time is set).
 function statusSection(l) {
-  const stage = h('select', {}, STAGES.map(([v, label]) => h('option', { value: v, selected: (l.stage || 'interested') === v }, label)));
+  if (!['tour_requested', 'tour_scheduled'].includes(stageKey(l)) && !l.tour_at && !l.tour_note) return null;
   const when = h('input', { type: 'datetime-local', value: toLocalInput(l.tour_at) });
   const note = h('input', { placeholder: 'e.g. Meet broker Jen in lobby, bring ID', value: l.tour_note || '' });
   const save = async (extra = {}) => {
-    const body = { stage: stage.value, tour_at: when.value ? new Date(when.value).toISOString() : null, tour_note: note.value.trim() || null, ...extra };
-    await api('PATCH', `/api/listings/${l.id}`, body);
+    await api('PATCH', `/api/listings/${l.id}`, { tour_at: when.value ? new Date(when.value).toISOString() : null, tour_note: note.value.trim() || null, ...extra });
   };
-  stage.onchange = () => save();
   when.onchange = () => {
     // Picking a time means the tour is booked.
-    if (when.value && ['interested', 'tour_requested'].includes(stage.value)) stage.value = 'tour_scheduled';
-    save().then(() => toast(when.value ? 'Tour time saved' : 'Tour time cleared'));
+    const extra = when.value && ['interested', 'tour_requested'].includes(stageKey(l)) ? { stage: 'tour_scheduled' } : {};
+    save(extra).then(() => toast(when.value ? 'Tour time saved' : 'Tour time cleared'));
   };
   note.onchange = () => save();
   return h('div', { class: 'section' },
-    h('h4', {}, 'Status & tour'),
-    h('div', { class: 'grid3' }, h('label', {}, 'Status', stage), h('label', {}, 'Tour time', when), h('label', {}, 'Tour note', note)));
+    h('h4', {}, '🗓 Tour'),
+    h('div', { class: 'grid3' }, h('label', {}, 'Tour time', when), h('label', { class: 'span2' }, 'Tour note', note)));
 }
 
 function upcomingTours() {
@@ -478,20 +634,19 @@ const unitText = (l) => { const u = String(l.unit || '').replace(/^#\s*/, '').tr
 function card(l, { rank, info, draggable, isNew, pending: isPending }) {
   const avgRating = l.reviews.length ? l.reviews.reduce((s, r) => s + r.rating, 0) / l.reviews.length : null;
   const el = h('div', {
-    class: 'card' + (isPending ? ' pending' : ''), 'data-id': l.id, draggable: draggable ? 'true' : null,
+    class: 'card' + (isPending ? ' pending' : ' staged'), style: isPending ? null : `--stage:${stageColor(l)}`, 'data-id': l.id, draggable: draggable ? 'true' : null,
     onclick: () => (isPending ? openReview(l.id) : openDetail(l.id)),
   },
     h('div', { class: 'rank' },
       draggable ? h('div', { class: 'handle', title: 'Drag to reorder' }, '⋮⋮') : null,
       rank ? `#${rank}` : isPending ? '📝' : '',
       info ? h('span', { class: 'sub', title: 'Overall score' }, `${info.score}`) : null),
-    thumbCycler(l),
+    h('div', { class: 'thumbwrap' }, thumbCycler(l), isPending ? null : stageStamp(l)),
     h('div', {},
       h('h3', {}, l.title || l.address || 'Untitled place', unitText(l)),
       h('div', { class: 'sub' }, [l.neighborhood, l.title && l.address && !sameStreet(l.title, l.address) ? l.address : null].filter(Boolean).join(' · ')),
       factsLine(l),
       h('div', { class: 'meta' },
-        info && ['passed', 'unavailable'].includes(l.stage) ? null : stageChip(l),
         info?.match ? h('span', { class: 'chip match', title: 'Everyone gave this a thumbs up' }, 'MATCH') : null,
         info?.fit != null ? h('span', { class: 'chip ' + (info.fit >= 70 ? 'good' : ''), title: info.parts.map((p) => `${p.label}: ${p.value}`).join('\n') }, `Fit ${info.fit}`) : null,
         info?.fails.length ? h('span', { class: 'chip bad', title: 'Fails a must-have' }, `✗ ${info.fails.join(', ')}`) : null,
@@ -1250,6 +1405,8 @@ function openDetail(id, { edit = false } = {}) {
             h('span', { class: 'muted' }, l.added_by ? ` · by ${l.added_by}` : '', l.source ? ` · ${l.source}` : '')),
           safeUrl(l.url) ? h('a', { class: 'listing-link', href: l.url, target: '_blank', rel: 'noopener noreferrer' }, `View listing on ${l.source || 'the site'} ↗`) : null),
         voteButtons(l)),
+      l.status === 'approved' && !['passed', 'unavailable'].includes(l.stage) ? stageStepper(l) : null,
+      l.status === 'approved' ? statusSection(l) : null,
       l.stage === 'passed'
         ? h('div', { class: 'note warn-note' }, `✋ Ruled out: ${l.out_reason || 'we passed'}`,
           h('button', { class: 'small', onclick: () => api('PATCH', `/api/listings/${l.id}`, { stage: 'interested', out_reason: null }).then(() => toast('Back in the ranking')) }, '↺ Put back in'))
@@ -1267,7 +1424,6 @@ function openDetail(id, { edit = false } = {}) {
         amenityPicker(l.amenities, async (next) => { await ensureName(); await api('PATCH', `/api/listings/${l.id}`, { amenities: next }); }),
         otherAmenities(l.amenities).length ? h('div', { class: 'row wrap', style: 'margin-top:12px' }, otherAmenities(l.amenities).map((a) => h('span', { class: 'chip good' }, a))) : null,
         l.description ? h('details', { style: 'margin-top:10px' }, h('summary', { class: 'small muted' }, 'Listing description'), h('p', { class: 'small', style: 'white-space:pre-wrap' }, l.description)) : null),
-      l.status === 'approved' ? statusSection(l) : null,
       whySection(l),
       reviewSection(l),
       commentSection(l),
@@ -1337,11 +1493,47 @@ function commentSection(l) {
     h('div', { style: 'margin-top:8px' }, input, h('div', { class: 'row', style: 'margin-top:6px;justify-content:flex-end' }, h('button', { class: 'primary', onclick: post }, 'Add note'))));
 }
 
+
+// ---------- feedback ----------
+function showFeedback() {
+  const text = h('textarea', { rows: 5, placeholder: 'What was confusing, broken, or missing? What would make this easier?', maxlength: 4000 });
+  const send = async () => {
+    const v = text.value.trim();
+    if (!v) return text.focus();
+    try {
+      await api('POST', '/api/feedback', { text: v, boardId: state.boardId, page: location.pathname });
+      closeModal();
+      toast('Thanks! Feedback sent.');
+    } catch (e) { toast(e.message); }
+  };
+  showModal([
+    h('h2', {}, '💬 Send feedback'),
+    h('p', { class: 'muted small' }, 'Goes straight to the person building AptPilot. Your name is attached if you set one.'),
+    text,
+    h('div', { class: 'row', style: 'margin-top:14px;justify-content:flex-end' }, h('button', { onclick: closeModal }, 'Cancel'), h('button', { class: 'primary', onclick: send }, 'Send')),
+  ]);
+}
+document.body.append(h('button', { class: 'feedback-fab', onclick: showFeedback, title: 'Send feedback' }, '💬'));
+
+async function renderFeedbackPage() {
+  const key = new URLSearchParams(location.hash.slice(1)).get('key') || '';
+  const res = await fetch(`/api/feedback?key=${encodeURIComponent(key)}`);
+  if (!res.ok) return $app().replaceChildren(h('div', { class: 'hero-home' }, h('h1', {}, 'Not found')));
+  const rows = await res.json();
+  $app().replaceChildren(h('div', { class: 'hero-home', style: 'max-width:760px' },
+    h('h1', {}, 'Feedback'), h('p', { class: 'muted' }, `${rows.length} message${rows.length === 1 ? '' : 's'}`),
+    rows.map((r) => h('div', { class: 'card', style: 'padding:14px;margin:10px 0;display:block' },
+      h('div', { class: 'muted small' }, `${r.user || 'Anonymous'} · ${new Date(r.created_at).toLocaleString()} · ${r.page || ''}`),
+      h('p', { style: 'white-space:pre-wrap;margin:6px 0 0' }, r.text)))));
+}
+
 window.addEventListener('popstate', route);
 document.addEventListener('click', (e) => {
   const a = e.target.closest('a[href^="/"]');
   if (a && !e.metaKey && !e.ctrlKey && a.target !== '_blank') { e.preventDefault(); history.pushState({}, '', a.href); route(); }
 });
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+
 // Old per-deployment links (collabhome-abc123-….vercel.app) are frozen in time; send them to the live site.
 if (/^collabhome-[a-z0-9-]+\.vercel\.app$/.test(location.hostname)) location.replace(`https://collabhome.vercel.app${location.pathname}${location.search}`);
 route();

@@ -102,7 +102,27 @@ const SCHEMA = `
     position INTEGER NOT NULL,
     PRIMARY KEY (board_id, "user", listing_id)
   );
+  ALTER TABLE boards ADD COLUMN IF NOT EXISTS docs JSONB NOT NULL DEFAULT '{}';
+  CREATE TABLE IF NOT EXISTS feedback (
+    id SERIAL PRIMARY KEY,
+    board_id TEXT,
+    "user" TEXT,
+    page TEXT,
+    text TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
 `;
+
+// Application documents each person can tick off.
+export const DOC_KEYS = ['paystubs', 'taxes', 'bank', 'id', 'employer', 'guarantor'];
+function cleanDocs(d) {
+  const out = {};
+  for (const [name, keys] of Object.entries(d && typeof d === 'object' ? d : {}).slice(0, 20)) {
+    const n = String(name).trim().slice(0, 40);
+    if (n && Array.isArray(keys)) out[n] = [...new Set(keys.filter((k) => DOC_KEYS.includes(k)))];
+  }
+  return out;
+}
 
 // Both drivers expose query(sql, params) -> { rows }.
 async function connect(url) {
@@ -217,11 +237,18 @@ export class Store {
   async getVersion(id) { return (await this.one('SELECT version FROM boards WHERE id = $1', [id]))?.version ?? null; }
   bump(id) { return this.q('UPDATE boards SET version = version + 1 WHERE id = $1', [id]); }
 
-  async updateBoard(id, { name, criteria, fields }) {
+  async updateBoard(id, { name, criteria, fields, docs }) {
+    if (docs) await this.q('UPDATE boards SET docs = docs || $1::jsonb WHERE id = $2', [JSON.stringify(cleanDocs(docs)), id]);
     if (fields) await this.q('UPDATE boards SET fields = $1 WHERE id = $2', [JSON.stringify(cleanFields(fields)), id]);
     if (name) await this.q('UPDATE boards SET name = $1 WHERE id = $2', [String(name).slice(0, 120), id]);
     if (criteria) await this.q('UPDATE boards SET criteria = $1 WHERE id = $2', [JSON.stringify(cleanCriteria(criteria)), id]);
   }
+
+  addFeedback({ boardId, user, page, text }) {
+    return this.q('INSERT INTO feedback (board_id, "user", page, text) VALUES ($1, $2, $3, $4)',
+      [boardId ? String(boardId).slice(0, 40) : null, user ? String(user).slice(0, 40) : null, String(page || '').slice(0, 200), String(text).slice(0, 4000)]);
+  }
+  listFeedback() { return this.q('SELECT * FROM feedback ORDER BY created_at DESC LIMIT 500'); }
 
   joinBoard(id, name) {
     return this.q('INSERT INTO members (board_id, name) VALUES ($1, $2) ON CONFLICT DO NOTHING', [id, name]);

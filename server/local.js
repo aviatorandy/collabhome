@@ -10,6 +10,6 @@ const publicDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const store = openDb();
 const app = createApp({ getStore: () => store });
 app.use(express.static(publicDir));
-app.get(['/', '/b/:boardId'], (_req, res) => res.sendFile(join(publicDir, 'index.html')));
+app.get(['/', '/b/:boardId', '/feedback'], (_req, res) => res.sendFile(join(publicDir, 'index.html')));
 const port = Number(process.env.PORT || 3000);
 app.listen(port, () => console.log(`AptPilot running at http://localhost:${port}`));

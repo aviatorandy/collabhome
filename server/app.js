@@ -59,9 +59,22 @@ export function createApp({ getStore, fetcher = fetchPage }) {
   });
 
   app.patch('/api/boards/:boardId', loadBoard, async (req, res) => {
-    await req.store.updateBoard(req.board.id, { name: req.body?.name, criteria: req.body?.criteria, fields: req.body?.fields });
+    await req.store.updateBoard(req.board.id, { name: req.body?.name, criteria: req.body?.criteria, fields: req.body?.fields, docs: req.body?.docs });
     await changed(req, req.board.id);
     res.json(await req.store.getBoardRow(req.board.id));
+  });
+
+  // Feedback from the 💬 button. Readable only with the FEEDBACK_KEY.
+  app.post('/api/feedback', async (req, res) => {
+    const text = String(req.body?.text || '').trim();
+    if (!text) return res.status(400).json({ error: 'Write something first' });
+    await req.store.addFeedback({ boardId: req.body?.boardId, user: userOf(req), page: req.body?.page, text });
+    res.status(201).json({ ok: true });
+  });
+  app.get('/api/feedback', async (req, res) => {
+    const key = process.env.FEEDBACK_KEY;
+    if (!key || req.query.key !== key) return res.status(404).json({ error: 'Not found' });
+    res.set('cache-control', 'no-store').json(await req.store.listFeedback());
   });
 
   app.post('/api/boards/:boardId/members', loadBoard, needUser, async (req, res) => {
