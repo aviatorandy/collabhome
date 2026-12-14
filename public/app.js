@@ -719,7 +719,12 @@ function dropTarget(el, onFiles, onPdf) {
   el.addEventListener('dragleave', (e) => { if (!el.contains(e.relatedTarget)) el.classList.remove('dropping'); });
   el.addEventListener('drop', (e) => {
     const pdf = onPdf && [...e.dataTransfer.files].find(isPdf);
-    if (pdf) { e.preventDefault(); el.classList.remove('dropping'); return onPdf(pdf); }
+    if (pdf) {
+      e.preventDefault(); el.classList.remove('dropping');
+      const imgs = imageFiles(e.dataTransfer.files);
+      if (imgs.length) onFiles(imgs); // photos dropped with the PDF come along too
+      return onPdf(pdf);
+    }
     const files = imageFiles(e.dataTransfer.files);
     el.classList.remove('dropping');
     if (files.length) { e.preventDefault(); onFiles(files); }
@@ -907,7 +912,13 @@ function showAdd(prefill = '') {
     const typed = read();
     return importWith({ pasted: text, from: 'pdf', url: typed.url || undefined });
   };
-  const pdfInput = h('input', { type: 'file', accept: 'application/pdf,.pdf', style: 'display:none', onchange: () => { const f = pdfInput.files[0]; pdfInput.value = ''; if (f) importPdf(f); } });
+  const pdfInput = h('input', { type: 'file', accept: 'application/pdf,.pdf,image/*', multiple: true, style: 'display:none', onchange: () => {
+    const files = [...pdfInput.files]; pdfInput.value = '';
+    const imgs = imageFiles(files);
+    if (imgs.length) addQueued(imgs);
+    const f = files.find(isPdf);
+    if (f) importPdf(f);
+  } });
   const importWith = async (body) => {
     go.disabled = true;
     status.replaceChildren(h('p', { class: 'muted small' }, 'Reading the listing…'));
@@ -942,7 +953,7 @@ function showAdd(prefill = '') {
     wrap,
     h('div', { class: 'pdf-row' },
       h('button', { type: 'button', class: 'small', onclick: () => pdfInput.click() }, '📄 Import a PDF'),
-      h('span', { class: 'muted small' }, 'On the listing, use Print → Save as PDF, then pick or drop the file here.'), pdfInput),
+      h('span', { class: 'muted small' }, 'On the listing, use Print → Save as PDF, then pick or drop it here (photos too).'), pdfInput),
     status,
     h('div', { class: 'row', style: 'margin-top:12px' },
       h('a', { href: '#', class: 'small', onclick: (e) => { e.preventDefault(); showBookmarklet(); } }, '🔖 Get the 1-click import button'),
