@@ -231,3 +231,12 @@ https://www.zillow.com/homedetails/109-Grove-St-2-Brooklyn-NY-11221/466828061_zp
   assert.equal(fields.sqft, undefined);
   assert.deepEqual(fields.amenities.sort(), ['Cats allowed', 'Central A/C', 'Dogs allowed']);
 });
+
+test('max people: read when stated, otherwise N/A (not marked as autofilled)', () => {
+  const none = extractListing({ text: '123 Bedford Ave, Brooklyn, NY\n$3,000/mo 1 bed' });
+  assert.equal(none.fields.max_occupants, 99);
+  assert.ok(!none.autofilled.includes('max_occupants'));
+  const said = extractListing({ text: '123 Bedford Ave, Brooklyn, NY\n$3,000/mo 1 bed. Maximum 2 occupants.' });
+  assert.equal(said.fields.max_occupants, 2);
+  assert.ok(said.autofilled.includes('max_occupants'));
+});

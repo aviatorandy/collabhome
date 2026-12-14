@@ -426,5 +426,10 @@ export function extractListing(parts) {
     if (m) { f.unit = m[1].toUpperCase(); }
   }
   if (!f.title && f.address) f.title = f.address.split(',')[0];
-  return { fields: f, autofilled: Object.keys(f).filter((k) => !['url', 'source', 'stage'].includes(k)) };
+  // Max people: few listings say. Read it when stated, else mark N/A so it
+  // doesn't sit as a "Check" item on every import.
+  const occ = terms.match(/\b(?:max(?:imum)?|up to|no more than)\s*(?:of\s*)?(\d{1,2})\s*(?:people|persons|occupants|tenants|adults|roommates)\b/i);
+  const occDefault = !occ;
+  f.max_occupants = occ && +occ[1] >= 1 ? Number(occ[1]) : 99;
+  return { fields: f, autofilled: Object.keys(f).filter((k) => !['url', 'source', 'stage'].includes(k) && !(k === 'max_occupants' && occDefault)) };
 }
