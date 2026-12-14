@@ -256,3 +256,4 @@ main { max-width: 980px; margin: 0 auto; padding: 8px 18px 60px; }
 }
 .action-bar { flex-wrap: wrap; max-width: 100%; justify-content: center; border-radius: 26px; }
 .warn-note { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--warn-soft); color: var(--warn); padding: 10px 14px; border-radius: 14px; margin: 12px 0; font-weight: 600; }
+.photo-url { flex: 1; min-width: 0; }

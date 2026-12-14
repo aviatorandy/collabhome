@@ -738,10 +738,26 @@ function photoSection(l) {
   const sec = h('div', { class: 'section photo-section' },
     h('h4', {}, `Photos (${l.photos.length}/${MAX_PHOTOS})`),
     grid,
-    h('p', { class: 'small muted', style: 'margin:6px 0 0' }, room > 0 ? 'Drag a photo or screenshot here, paste with ⌘V / Ctrl+V, or tap + to pick one.' : 'To swap a photo, open it and tap Delete.'));
+    h('p', { class: 'small muted', style: 'margin:6px 0 0' }, room > 0 ? 'Drag a photo or screenshot here, paste with ⌘V / Ctrl+V, or tap + to pick one.' : 'To swap a photo, open it and tap Delete.'),
+    room > 0 ? photoUrlRow(l) : null);
   dropTarget(sec, addFiles);
   sec.pasteFiles = addFiles;
   return sec;
+}
+
+// Add a photo by pasting its web address (right-click a listing photo > Copy image address).
+function photoUrlRow(l) {
+  const input = h('input', { type: 'url', placeholder: 'Or paste a photo link: https://…', class: 'photo-url' });
+  const add = async () => {
+    const url = input.value.trim();
+    if (!/^https?:\/\/\S+$/i.test(url)) { toast('Paste a link that starts with https://'); input.focus(); return; }
+    await ensureName();
+    const r = await api('POST', `/api/listings/${l.id}/photos`, { urls: [url] });
+    input.value = '';
+    toast(r?.added ? 'Photo added' : 'That photo is already here');
+  };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
+  return h('div', { class: 'row', style: 'margin-top:8px;gap:8px' }, input, h('button', { type: 'button', class: 'small', onclick: add }, 'Add link'));
 }
 
 function lightbox(l, start) {
