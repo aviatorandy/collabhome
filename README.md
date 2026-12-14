@@ -5,21 +5,26 @@ A shared board for apartment hunting with roommates or a partner.
 - **Share a link.** Anyone with it can view and contribute. They pick a name, no sign-up needed.
 - **Add places** by address (manual form) or by listing link (autofill).
 - **Autofill, then a person approves.** Imported places land in *Needs review*, with autofilled fields highlighted, until someone checks them and approves.
-- **Stack-rank.** Everyone drags their own order in *My ranking*. *Group ranking* shows the average.
-- **Thumbs up/down** per person, **star reviews** after viewings, **notes and comments**, and **extra info** fields (commute, laundry, landlord…).
-- Updates show live across everyone's open tabs.
+- **Best-match ranking.** A place everyone 👍 becomes a **Match** and jumps to the top. Set shared **criteria** (price, size, dogs allowed, laundry…) with weights and must-haves; places failing a must-have sink to the bottom. The rest sort by half criteria fit, half group opinion (thumbs plus everyone's drag order).
+- **Thumbs up/down** per person, **star reviews**, **notes**, and **extra info** fields.
+- Open tabs pick up each other's changes within a few seconds.
 
-## Run it
+## Deploy on Vercel
+
+1. In the Vercel project, open **Storage → Create Database → Neon (Postgres)** and connect it to this project. That adds `DATABASE_URL`.
+2. Redeploy. Tables are created automatically on first request.
+
+Every board lives at `/b/<id>`; that link is the only key to it, so anyone with the link can view and edit.
+
+## Run locally
 
 ```bash
 npm install
-npm start          # http://localhost:3000
+npm start          # http://localhost:3000, embedded Postgres in ./data/pglite
 npm test
 ```
 
-Requires Node 22.13+ (uses the built-in `node:sqlite`). Data is stored in `data/collabhome.db`. Set `PORT` / `DB_FILE` to override.
-
-To share with other people, deploy it somewhere with a persistent disk (Render, Railway or Fly.io all work) and send the board link.
+Set `DATABASE_URL` to use a real Postgres instead.
 
 ## Importing listings
 

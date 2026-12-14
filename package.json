@@ -4,13 +4,17 @@
   "private": true,
   "description": "Collaborative apartment hunting board: import listings, stack-rank, vote, comment and review together.",
   "type": "module",
-  "engines": { "node": ">=22.13" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
-    "start": "node --no-warnings=ExperimentalWarning server/index.js",
-    "dev": "node --no-warnings=ExperimentalWarning --watch server/index.js",
-    "test": "node --no-warnings=ExperimentalWarning --test test/*.test.js"
+    "start": "node server/local.js",
+    "dev": "node --watch server/local.js",
+    "test": "node --test test/*.test.js"
   },
   "dependencies": {
-    "express": "^5.1.0"
+    "@electric-sql/pglite": "^0.6.3",
+    "express": "^5.1.0",
+    "pg": "^8.23.1"
   }
 }

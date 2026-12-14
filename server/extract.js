@@ -28,7 +28,11 @@ const AMENITIES = [
   ['Gym', /\b(gym|fitness (center|room))\b/i],
   ['Outdoor space', /\b(balcony|terrace|patio|private outdoor|backyard|garden)\b/i],
   ['Roof deck', /\broof\s?(deck|top|terrace)\b/i],
-  ['Pets allowed', /\bpets? (allowed|friendly|ok)\b|\bcats? and dogs?\b|\bdog[\s-]friendly\b/i],
+  ['No pets', /\bno pets\b|\bpets? (are )?not (allowed|permitted)\b/i],
+  ['No dogs', /\bno dogs\b|\bdogs? (are )?not (allowed|permitted)\b|\bcats only\b/i],
+  ['Dogs allowed', /\bdogs? (allowed|ok|welcome|friendly)\b|\bdog[\s-]friendly\b|\b(cats and dogs|dogs and cats)\b/i],
+  ['Cats allowed', /\bcats? (allowed|ok|welcome|friendly)\b|\bcat[\s-]friendly\b|\bcats only\b|\b(cats and dogs|dogs and cats)\b/i],
+  ['Pets allowed', /\bpets? (allowed|ok|friendly|welcome)\b|\bpet[\s-]friendly\b/i],
   ['Central A/C', /\bcentral (air|a\/?c)\b/i],
   ['Parking', /\b(parking|garage)\b/i],
   ['Storage', /\bstorage\b/i],
@@ -156,7 +160,11 @@ export function fromText(text) {
 }
 
 function amenitiesFrom(text) {
-  return AMENITIES.filter(([, re]) => re.test(text)).map(([name]) => name);
+  const found = new Set(AMENITIES.filter(([, re]) => re.test(text)).map(([name]) => name));
+  // An explicit "no" beats a generic "pets allowed" elsewhere on the page.
+  if (found.has('No pets')) ['Pets allowed', 'Dogs allowed', 'Cats allowed', 'No dogs'].forEach((a) => found.delete(a));
+  if (found.has('No dogs')) found.delete('Dogs allowed');
+  return [...found];
 }
 
 // Site title conventions, e.g. "123 Main St #4B in East Village, Manhattan | StreetEasy"

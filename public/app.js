@@ -1,4 +1,5 @@
 // CollabHome client: plain DOM, no build step.
+import { CRITERIA, rankListings } from './score.js';
 
 // ---------- tiny helpers ----------
 function h(tag, attrs = {}, ...kids) {
@@ -23,7 +24,7 @@ const fmtNum = (n) => (n == null ? '' : Number(n).toLocaleString());
 const bedsLabel = (b) => (b == null ? null : b === 0 ? 'Studio' : `${fmtNum(b)} bd`);
 const safeUrl = (u) => (u && /^https?:\/\//i.test(u) ? u : null);
 const timeAgo = (iso) => {
-  const s = (Date.now() - new Date(iso.replace(' ', 'T') + 'Z').getTime()) / 1000;
+  const s = (Date.now() - new Date(iso).getTime()) / 1000;
   if (s < 60) return 'just now';
   if (s < 3600) return `${Math.floor(s / 60)}m ago`;
   if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
@@ -91,7 +92,7 @@ function askName() {
       me.name = v;
       closeModal();
       resolve(v);
-      if (state.board) render();
+      if (state.board) joinBoard().then(refresh);
     };
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
     showModal([
@@ -105,7 +106,7 @@ function askName() {
 async function ensureName() { return me.name || askName(); }
 
 // ---------- app state ----------
-const state = { boardId: null, board: null, listings: [], rankings: {}, members: [], tab: 'group', openId: null };
+const state = { boardId: null, board: null, listings: [], rankings: {}, members: [], tab: 'rank', sort: 'best', openId: null, version: null };
 
 function route() {
   const m = location.pathname.match(/^\/b\/([a-z0-9]+)/);
@@ -134,29 +135,47 @@ function renderHome() {
 }
 
 // ---------- board ----------
-let es = null;
-async function loadBoard(id) {
-  if (state.boardId !== id) {
-    state.boardId = id;
-    es?.close();
-    es = new EventSource(`/api/boards/${id}/events`);
-    let t;
-    es.addEventListener('change', () => { clearTimeout(t); t = setTimeout(refresh, 150); });
+// Serverless hosts can't hold live connections, so open tabs poll a tiny
+// version number and only refetch the board when it changes.
+let pollTimer = null;
+function startPolling() {
+  clearInterval(pollTimer);
+  pollTimer = setInterval(async () => {
+    if (document.hidden || !state.boardId) return;
+    try {
+      const { version } = await api('GET', `/api/boards/${state.boardId}/version`);
+      if (version !== state.version) await refresh();
+    } catch { /* offline for a moment; try again next tick */ }
+  }, 4000);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && state.boardId) refresh().catch(() => {}); });
+
+async function joinBoard() {
+  if (me.name && state.boardId && !state.members.includes(me.name)) {
+    await api('POST', `/api/boards/${state.boardId}/members`, {});
   }
+}
+
+async function loadBoard(id) {
+  state.boardId = id;
   try {
     await refresh();
   } catch (e) {
-    $app().replaceChildren(h('div', { class: 'hero-home' }, h('h1', {}, 'Board not found'), h('p', {}, h('a', { href: '/' }, 'Start a new one'))));
+    const msg = e.message?.includes('database') || e.message?.includes('Database') ? e.message : 'This board doesn’t exist, or the link was copied incompletely.';
+    $app().replaceChildren(h('div', { class: 'hero-home' }, h('h1', {}, 'Can’t open this board'), h('p', {}, msg), h('p', {}, h('a', { href: '/' }, 'Go home'))));
     return;
   }
   rememberBoard(state.board);
   await ensureName();
+  await joinBoard();
+  await refresh();
+  startPolling();
   handleImportHash();
 }
 
 async function refresh() {
   const data = await api('GET', `/api/boards/${state.boardId}`);
-  Object.assign(state, { board: data.board, listings: data.listings, rankings: data.rankings, members: data.members });
+  Object.assign(state, { board: data.board, listings: data.listings, rankings: data.rankings, members: data.members, version: data.board.version });
   document.title = `${data.board.name} · CollabHome`;
   render();
 }
@@ -174,21 +193,18 @@ function myOrder() {
   return { ranked: mine, unranked: rest, all: [...mine, ...rest] };
 }
 
-// Group rank = average position across everyone who has ranked the listing.
-// Ties and unranked listings fall back to net thumbs.
-function groupOrder() {
-  const live = approved();
-  const ids = new Set(live.map((l) => l.id));
-  const pos = new Map(live.map((l) => [l.id, []]));
-  for (const order of Object.values(state.rankings)) {
-    order.filter((id) => ids.has(id)).forEach((id, i) => pos.get(id).push(i + 1));
-  }
-  const net = (l) => l.votes.reduce((s, v) => s + v.value, 0);
-  return live.map((l) => {
-    const p = pos.get(l.id);
-    return { l, avg: p.length ? p.reduce((a, b) => a + b, 0) / p.length : null, n: p.length };
-  }).sort((a, b) => (a.avg ?? 1e9) - (b.avg ?? 1e9) || net(b.l) - net(a.l) || a.l.id - b.l.id);
+function ranked() {
+  return rankListings(approved(), { criteria: state.board.criteria || {}, members: state.members, rankings: state.rankings });
 }
+
+const SORTS = {
+  best: ['Best match', null],
+  fit: ['Criteria fit', (a, b) => (a.fails.length > 0) - (b.fails.length > 0) || (b.fit ?? -1) - (a.fit ?? -1)],
+  votes: ['Group drag ranking', (a, b) => (a.avgPos ?? 1e9) - (b.avgPos ?? 1e9) || b.opinion - a.opinion],
+  price: ['Price, low to high', (a, b) => (a.l.price ?? 1e12) - (b.l.price ?? 1e12)],
+  sqft: ['Size, largest first', (a, b) => (b.l.sqft ?? -1) - (a.l.sqft ?? -1)],
+  newest: ['Newest first', (a, b) => b.l.id - a.l.id],
+};
 
 function render() {
   if (!state.board) return;
@@ -196,8 +212,8 @@ function render() {
   nameInput.addEventListener('change', () => api('PATCH', `/api/boards/${state.boardId}`, { name: nameInput.value.trim() || state.board.name }));
 
   const tabs = [
-    ['group', 'Group ranking'],
-    ['mine', 'My ranking'],
+    ['rank', 'Ranking'],
+    ['mine', 'My order'],
     ['review', 'Needs review', pending().length],
     ['archived', 'Archived', null],
   ];
@@ -209,11 +225,12 @@ function render() {
     h('header', { class: 'top' }, h('div', { class: 'inner' },
       h('a', { class: 'brand', href: '/' }, '🏠'),
       nameInput,
+      h('div', { class: 'members', title: 'People on this board' }, state.members.map((m) => h('span', { class: 'avatar' + (m === me.name ? ' me' : ''), title: m === me.name ? `${m} (you, click to rename)` : m, onclick: m === me.name ? askName : null }, m.slice(0, 1).toUpperCase()))),
       h('span', { class: 'spacer' }),
+      h('button', { onclick: showCriteria }, '🎯 Criteria'),
       h('button', { onclick: shareBoard }, '🔗 Invite'),
-      h('button', { onclick: showBookmarklet }, '🔖 1-click import'),
+      h('button', { onclick: showBookmarklet }, '🔖 Import'),
       h('button', { class: 'primary', onclick: showAdd }, '+ Add place'),
-      h('button', { class: 'ghost small', onclick: askName, title: 'Change your name' }, `👤 ${me.name || 'You'}`),
     )),
     h('main', {}, tabEl, renderTab()),
   );
@@ -238,7 +255,7 @@ function renderTab() {
   if (!approved().length) {
     return h('div', { class: 'hint' },
       h('p', { style: 'margin-top:0' }, h('b', {}, 'No places yet. '), 'Click ', h('b', {}, '+ Add place'), ' and paste a StreetEasy, Apartments.com or Zillow link.'),
-      h('p', { style: 'margin-bottom:0' }, 'Invite your roommates or partner with ', h('b', {}, '🔗 Invite'), '. Everyone ranks their favorites, and the group ranking averages them.'));
+      h('p', { style: 'margin-bottom:0' }, 'Invite your roommates or partner with ', h('b', {}, '🔗 Invite'), '. Everyone votes and drags their own order; set 🎯 Criteria to score places automatically.'));
   }
   if (state.tab === 'mine') {
     const { ranked, unranked } = myOrder();
@@ -247,16 +264,26 @@ function renderTab() {
     const list = h('div', { class: 'list' }, all.map((id, i) => card(byId.get(id), { rank: i + 1, draggable: true, isNew: i >= ranked.length })));
     enableDrag(list);
     return h('div', {},
-      h('p', { class: 'muted small' }, 'Drag cards (or use the arrows) to stack-rank your favorites. Only you can change your ranking; the group ranking averages everyone’s.'),
+      h('p', { class: 'muted small' }, 'Drag cards (or use the arrows) into your personal order. Everyone’s order feeds the group opinion in Ranking.'),
       unranked.length && ranked.length ? h('p', { class: 'small note ok' }, `${unranked.length} new place${unranked.length > 1 ? 's are' : ' is'} at the bottom. Drag ${unranked.length > 1 ? 'them' : 'it'} into place.`) : null,
       list);
   }
-  const rankers = Object.keys(state.rankings).length;
+  const rows = ranked();
+  const cmp = SORTS[state.sort]?.[1];
+  if (cmp) rows.sort((a, b) => cmp(a, b) || a.l.id - b.l.id);
+  const active = Object.values(state.board.criteria || {}).filter((c) => c.weight || c.must).length;
+  const sel = h('select', { style: 'width:auto', onchange: (e) => { state.sort = e.target.value; render(); } },
+    Object.entries(SORTS).map(([k, [label]]) => h('option', { value: k, selected: state.sort === k }, label)));
+  const matches = rows.filter((r) => r.match).length;
   return h('div', {},
-    h('p', { class: 'muted small' }, rankers
-      ? `Average of ${rankers} person${rankers > 1 ? 's’' : '’s'} rankings (${Object.keys(state.rankings).join(', ')}). Set yours in My ranking.`
-      : 'Nobody has ranked yet, so this is sorted by thumbs. Set your order in My ranking.'),
-    h('div', { class: 'list' }, groupOrder().map(({ l, avg, n }, i) => card(l, { rank: i + 1, avg, n }))));
+    h('div', { class: 'row wrap', style: 'margin-bottom:10px' },
+      h('span', { class: 'small muted' }, 'Sort by'), sel,
+      h('span', { class: 'spacer' }),
+      h('button', { class: 'small', onclick: showCriteria }, active ? `🎯 ${active} criteria set` : '🎯 Set criteria')),
+    state.sort === 'best' ? h('p', { class: 'muted small', style: 'margin-top:0' },
+      matches ? `${matches} Match${matches > 1 ? 'es' : ''} (everyone gave a 👍) on top. ` : 'When everyone gives a place a 👍 it becomes a Match and jumps to the top. ',
+      active ? 'Then half criteria fit, half group opinion. Places failing a must-have sink to the bottom.' : 'Set criteria (price, size, dogs…) to score places automatically.') : null,
+    h('div', { class: 'list' }, rows.map((r, i) => card(r.l, { rank: i + 1, info: r }))));
 }
 
 function stars(avg) {
@@ -286,7 +313,7 @@ function factsLine(l) {
     l.price && l.sqft ? h('span', { class: 'muted small' }, ` · $${(l.price / l.sqft).toFixed(2)}/ft²`) : '');
 }
 
-function card(l, { rank, avg, n, draggable, isNew, pending: isPending }) {
+function card(l, { rank, info, draggable, isNew, pending: isPending }) {
   const avgRating = l.reviews.length ? l.reviews.reduce((s, r) => s + r.rating, 0) / l.reviews.length : null;
   const img = safeUrl(l.image);
   const el = h('div', {
@@ -296,19 +323,22 @@ function card(l, { rank, avg, n, draggable, isNew, pending: isPending }) {
     h('div', { class: 'rank' },
       draggable ? h('div', { class: 'handle', title: 'Drag to reorder' }, '⋮⋮') : null,
       rank ? `#${rank}` : isPending ? '📝' : '',
-      avg != null ? h('span', { class: 'sub' }, `avg ${avg.toFixed(1)} · ${n}`) : null),
+      info ? h('span', { class: 'sub', title: 'Overall score' }, `${info.score}`) : null),
     img ? h('img', { class: 'thumb', src: img, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer', onerror: (e) => e.target.replaceWith(h('div', { class: 'thumb' }, '🏢')) }) : h('div', { class: 'thumb' }, '🏢'),
     h('div', {},
       h('h3', {}, l.title || l.address || 'Untitled place', l.unit && !(l.title || '').includes(l.unit) ? ` #${l.unit}` : ''),
       h('div', { class: 'muted small' }, [l.neighborhood, l.address && l.address !== l.title ? l.address : null].filter(Boolean).join(' · ')),
       factsLine(l),
       h('div', { class: 'meta' },
+        info?.match ? h('span', { class: 'chip match', title: 'Everyone gave this a thumbs up' }, '✨ Match') : null,
+        info?.fit != null ? h('span', { class: 'chip ' + (info.fit >= 70 ? 'good' : ''), title: info.parts.map((p) => `${p.label}: ${p.value}`).join('\n') }, `Fit ${info.fit}`) : null,
+        info?.fails.length ? h('span', { class: 'chip bad', title: 'Fails a must-have' }, `✗ ${info.fails.join(', ')}`) : null,
+        info && !info.match && info.ups.length && info.waitingOn.length ? h('span', { class: 'chip' }, `Waiting on ${info.waitingOn.join(', ')}`) : null,
         isPending ? h('span', { class: 'chip warn' }, 'Needs approval') : null,
         isNew ? h('span', { class: 'chip warn' }, 'Not ranked yet') : null,
         l.no_fee === true ? h('span', { class: 'chip good' }, 'No fee') : l.no_fee === false ? h('span', { class: 'chip warn' }, 'Broker fee') : null,
         l.available ? h('span', { class: 'chip' }, `Avail. ${l.available}`) : null,
-        l.source ? h('span', { class: 'chip' }, l.source) : null,
-        l.added_by ? h('span', { class: 'chip' }, `added by ${l.added_by}`) : null)),
+        l.source ? h('span', { class: 'chip' }, l.source) : null)),
     h('div', { class: 'side' },
       isPending ? h('button', { class: 'primary', onclick: (e) => { e.stopPropagation(); openReview(l.id); } }, 'Review') : voteButtons(l),
       !isPending ? h('div', { class: 'small muted' },
@@ -365,6 +395,61 @@ function enableDrag(list) {
     order.splice(order.indexOf(target) + (before ? 0 : 1), 0, dragId);
     saveMyOrder(order);
   });
+}
+
+// ---------- criteria ----------
+const WEIGHTS = [[0, 'Off'], [1, 'Nice'], [2, 'Important'], [3, 'Top priority']];
+
+function showCriteria() {
+  const draft = JSON.parse(JSON.stringify(state.board.criteria || {}));
+  const rowsEl = h('div', { class: 'crit-list' });
+  const draw = () => rowsEl.replaceChildren(...CRITERIA.map((c) => {
+    const cfg = (draft[c.key] ||= { weight: 0, must: false, value: null });
+    const seg = h('div', { class: 'seg' }, WEIGHTS.map(([w, label]) => h('button', {
+      type: 'button', class: cfg.weight === w ? 'on' : '', onclick: () => { cfg.weight = w; draw(); },
+    }, label)));
+    const must = h('label', { class: 'must' }, h('input', { type: 'checkbox', checked: cfg.must, onchange: (e) => { cfg.must = e.target.checked; draw(); } }), ' Must-have');
+    const threshold = c.kind === 'num' && cfg.must
+      ? h('input', { type: 'number', step: 'any', class: 'thresh', placeholder: c.must, value: cfg.value ?? '', oninput: (e) => { cfg.value = e.target.value === '' ? null : Number(e.target.value); } })
+      : null;
+    return h('div', { class: 'crit' + (cfg.weight || cfg.must ? ' active' : '') }, h('div', { class: 'crit-name' }, c.label), seg, must, threshold);
+  }));
+  draw();
+  const save = async () => {
+    for (const [k, v] of Object.entries(draft)) if (!v.weight && !v.must) delete draft[k];
+    await api('PATCH', `/api/boards/${state.boardId}`, { criteria: draft });
+    closeModal();
+    state.tab = 'rank';
+    state.sort = 'best';
+    await refresh();
+    toast('Criteria saved for everyone on this board');
+  };
+  showModal([
+    h('h2', {}, '🎯 What matters to us?'),
+    h('p', { class: 'muted small' }, 'Shared by everyone on the board. Weights score each place 0–100. Must-haves push places that fail them to the bottom. Unknown details count as neutral, so fill in missing info to sharpen the ranking.'),
+    rowsEl,
+    h('div', { class: 'row', style: 'margin-top:14px;justify-content:flex-end' }, h('button', { onclick: closeModal }, 'Cancel'), h('button', { class: 'primary', onclick: save }, 'Save criteria')),
+  ]).classList.add('wide');
+}
+
+function whySection(l) {
+  if (l.status !== 'approved') return null;
+  const rows = ranked();
+  const i = rows.findIndex((r) => r.l.id === l.id);
+  const r = rows[i];
+  if (!r) return null;
+  const who = state.members.map((m) => {
+    const v = l.votes.find((x) => x.user === m)?.value;
+    return h('span', { class: 'chip' + (v > 0 ? ' good' : v < 0 ? ' bad' : '') }, `${v > 0 ? '👍' : v < 0 ? '👎' : '…'} ${m}`);
+  });
+  return h('div', { class: 'section' },
+    h('h4', {}, `Why it’s #${i + 1} (score ${r.score})`),
+    r.match ? h('div', { class: 'note ok' }, '✨ Match: everyone gave this a thumbs up, so it sits above non-matches.') : null,
+    r.fails.length ? h('div', { class: 'note' }, `✗ Fails must-have: ${r.fails.join(', ')}. Ranked below places that pass.`) : null,
+    h('div', { class: 'row wrap' }, who),
+    h('p', { class: 'small muted' }, `Group opinion ${r.opinion}/100`, r.avgPos ? ` · average drag position #${r.avgPos.toFixed(1)} from ${r.rankedBy} ${r.rankedBy > 1 ? 'people' : 'person'}` : ''),
+    r.parts.length ? h('dl', { class: 'facts-table' }, r.parts.flatMap((p) => [
+      h('dt', {}, p.label), h('dd', {}, p.value, h('span', { class: 'muted small' }, p.score == null ? ' · unknown, counted as neutral' : ` · ${Math.round(p.score)}/100`))])) : h('p', { class: 'small muted' }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); showCriteria(); } }, 'Set criteria'), ' to score places on price, size, dogs and more.'));
 }
 
 // ---------- invite & bookmarklet ----------
@@ -599,7 +684,7 @@ function openReview(id) {
     await api('PATCH', `/api/listings/${id}`, { ...form.read(), status: 'approved' });
     closeModal();
     toast('Approved and added to the ranking');
-    state.tab = state.tab === 'review' && pending().length > 1 ? 'review' : 'mine';
+    state.tab = state.tab === 'review' && pending().length > 1 ? 'review' : 'rank';
     await refresh();
   };
   const saveDraft = async () => { await api('PATCH', `/api/listings/${id}`, form.read()); closeModal(); toast('Saved. Still waiting for approval.'); };
@@ -664,6 +749,7 @@ function openDetail(id) {
       facts.length ? h('dl', { class: 'facts-table' }, facts.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])) : null,
       l.amenities.length ? h('div', { class: 'row wrap', style: 'margin-top:10px' }, l.amenities.map((a) => h('span', { class: 'chip good' }, a))) : null,
       l.description ? h('details', { style: 'margin-top:10px' }, h('summary', { class: 'small muted' }, 'Listing description'), h('p', { class: 'small', style: 'white-space:pre-wrap' }, l.description)) : null,
+      whySection(l),
       reviewSection(l),
       commentSection(l));
   };

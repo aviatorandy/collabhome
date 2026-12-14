@@ -114,3 +114,23 @@ main { max-width: 1000px; margin: 0 auto; padding: 16px; }
   .grid2, .grid3 { grid-template-columns: 1fr 1fr; }
   .rank { font-size: 18px; }
 }
+
+/* members, ranking, criteria */
+.members { display: flex; gap: 2px; }
+.avatar { width: 26px; height: 26px; border-radius: 50%; background: #d9d5cb; color: #333; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; border: 2px solid var(--bg); }
+.avatar.me { background: var(--accent); color: #fff; cursor: pointer; }
+.chip.match { background: #fdf0c2; color: #7a5a00; font-weight: 700; }
+.chip.bad { background: #f8e3e3; color: var(--down); }
+.modal.wide { max-width: 680px; }
+.crit-list { display: flex; flex-direction: column; gap: 6px; max-height: 60vh; overflow-y: auto; }
+.crit { display: grid; grid-template-columns: 130px auto auto 1fr; gap: 10px; align-items: center; padding: 6px 8px; border-radius: 8px; }
+.crit.active { background: var(--accent-soft); }
+.crit-name { font-weight: 600; font-size: 14px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; padding: 4px 8px; font-size: 12px; background: #fff; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button.on { background: var(--accent); color: #fff; }
+.must { display: inline-flex; align-items: center; gap: 4px; color: var(--ink); white-space: nowrap; }
+.must input { width: auto; margin: 0; }
+.thresh { max-width: 120px; padding: 4px 8px; }
+@media (max-width: 640px) { .crit { grid-template-columns: 1fr 1fr; } .members { display: none; } }

@@ -1,0 +1,111 @@
+// Ranking logic, shared by the browser and the tests (no DOM).
+//
+// Best match =
+//   1. places that fail a must-have go to the bottom
+//   2. "Matches" (everyone on the board gave a thumbs up) go to the top
+//   3. the rest by a 0-100 score: half criteria fit, half group opinion
+//      (thumbs + everyone's drag rankings). If no criteria are set, opinion only.
+
+const has = (l, ...names) => names.some((n) => (l.amenities || []).some((a) => a.toLowerCase() === n.toLowerCase()));
+const avgRating = (l) => (l.reviews?.length ? l.reviews.reduce((s, r) => s + r.rating, 0) / l.reviews.length : null);
+
+// yes/no/unknown from amenity chips. Absence means unknown, not "no".
+const amenity = (yes, no = []) => (l) => (has(l, ...no) ? false : has(l, ...yes) ? true : null);
+
+export const CRITERIA = [
+  { key: 'price', label: 'Low price', kind: 'num', dir: -1, get: (l) => l.price, must: 'Max $/mo', fmt: (v) => `$${Math.round(v).toLocaleString()}` },
+  { key: 'sqft', label: 'More space', kind: 'num', dir: 1, get: (l) => l.sqft, must: 'Min sq ft', fmt: (v) => `${Math.round(v).toLocaleString()} ft²` },
+  { key: 'beds', label: 'Bedrooms', kind: 'num', dir: 1, get: (l) => l.beds, must: 'Min beds', fmt: (v) => (v === 0 ? 'Studio' : `${v} bd`) },
+  { key: 'baths', label: 'Bathrooms', kind: 'num', dir: 1, get: (l) => l.baths, must: 'Min baths', fmt: (v) => `${v} ba` },
+  { key: 'ppsf', label: 'Value ($/ft²)', kind: 'num', dir: -1, get: (l) => (l.price && l.sqft ? l.price / l.sqft : null), must: 'Max $/ft²', fmt: (v) => `$${v.toFixed(2)}/ft²` },
+  { key: 'rating', label: 'Our star reviews', kind: 'num', dir: 1, get: avgRating, must: 'Min stars', fmt: (v) => `${v.toFixed(1)}★` },
+  { key: 'dogs', label: 'Dogs allowed', kind: 'bool', get: amenity(['Dogs allowed', 'Pets allowed'], ['No dogs', 'No pets']) },
+  { key: 'cats', label: 'Cats allowed', kind: 'bool', get: amenity(['Cats allowed', 'Pets allowed'], ['No pets']) },
+  { key: 'no_fee', label: 'No broker fee', kind: 'bool', get: (l) => l.no_fee ?? null },
+  { key: 'laundry', label: 'In-unit laundry', kind: 'bool', get: amenity(['In-unit laundry']) },
+  { key: 'dishwasher', label: 'Dishwasher', kind: 'bool', get: amenity(['Dishwasher']) },
+  { key: 'outdoor', label: 'Outdoor space', kind: 'bool', get: amenity(['Outdoor space', 'Roof deck']) },
+  { key: 'doorman', label: 'Doorman', kind: 'bool', get: amenity(['Doorman']) },
+  { key: 'elevator', label: 'Elevator', kind: 'bool', get: amenity(['Elevator']) },
+  { key: 'gym', label: 'Gym', kind: 'bool', get: amenity(['Gym']) },
+  { key: 'parking', label: 'Parking', kind: 'bool', get: amenity(['Parking']) },
+];
+
+// Score one listing 0-100 against the board's criteria.
+// Numbers are scaled between the best and worst place on the board, with a
+// floor on the spread so a $50 difference doesn't swing the score 100 points.
+export function fitScore(l, criteria, all) {
+  let wsum = 0;
+  let total = 0;
+  const parts = [];
+  const fails = [];
+  const unknown = [];
+  for (const c of CRITERIA) {
+    const cfg = criteria?.[c.key];
+    if (!cfg || (!cfg.weight && !cfg.must)) continue;
+    const v = c.get(l);
+    let s = null;
+    if (v == null) {
+      unknown.push(c.label);
+    } else if (c.kind === 'bool') {
+      s = v ? 100 : 0;
+      if (cfg.must && !v) fails.push(c.label);
+    } else {
+      const vals = all.map(c.get).filter((x) => x != null);
+      const lo = Math.min(...vals);
+      const hi = Math.max(...vals);
+      const range = Math.max(hi - lo, Math.abs(hi) * 0.15, 1e-9);
+      s = c.dir > 0 ? (100 * (v - lo)) / range : (100 * (hi - v)) / range;
+      s = Math.max(0, Math.min(100, s));
+      if (cfg.must && cfg.value != null && (c.dir > 0 ? v < cfg.value : v > cfg.value)) fails.push(`${c.must} ${c.fmt(cfg.value)}`);
+    }
+    if (cfg.weight) {
+      const used = s ?? 50; // unknown counts as neutral
+      wsum += cfg.weight;
+      total += cfg.weight * used;
+      parts.push({ key: c.key, label: c.label, weight: cfg.weight, score: s, value: v == null ? '?' : c.kind === 'bool' ? (v ? 'Yes' : 'No') : c.fmt(v) });
+    }
+  }
+  return { fit: wsum ? Math.round(total / wsum) : null, parts, fails, unknown };
+}
+
+// Group opinion 0-100 from thumbs and everyone's drag rankings.
+export function opinionScore(l, { members, rankings, approvedIds }) {
+  const voters = new Set([...(members || []), ...l.votes.map((v) => v.user)]);
+  const n = Math.max(voters.size, 1);
+  const ups = l.votes.filter((v) => v.value > 0).map((v) => v.user);
+  const downs = l.votes.filter((v) => v.value < 0).map((v) => v.user);
+  const voteScore = l.votes.length ? 50 + (50 * (ups.length - downs.length)) / n : null;
+
+  const N = approvedIds.length;
+  const positions = [];
+  for (const order of Object.values(rankings || {})) {
+    const live = order.filter((id) => approvedIds.includes(id));
+    const i = live.indexOf(l.id);
+    if (i >= 0) positions.push(i + 1);
+  }
+  const avgPos = positions.length ? positions.reduce((a, b) => a + b, 0) / positions.length : null;
+  const rankScore = avgPos == null ? null : N <= 1 ? 100 : 100 * (1 - (avgPos - 1) / (N - 1));
+
+  const comps = [voteScore, rankScore].filter((x) => x != null);
+  const match = voters.size >= 2 && [...voters].every((u) => ups.includes(u));
+  return {
+    opinion: comps.length ? Math.round(comps.reduce((a, b) => a + b, 0) / comps.length) : 50,
+    match, ups, downs, avgPos, rankedBy: positions.length,
+    waitingOn: [...voters].filter((u) => !ups.includes(u) && !downs.includes(u)),
+  };
+}
+
+export function rankListings(listings, { criteria, members, rankings }) {
+  const approvedIds = listings.map((l) => l.id);
+  return listings.map((l) => {
+    const f = fitScore(l, criteria, listings);
+    const o = opinionScore(l, { members, rankings, approvedIds });
+    const score = f.fit == null ? o.opinion : Math.round((f.fit + o.opinion) / 2);
+    return { l, ...f, ...o, score };
+  }).sort((a, b) =>
+    (a.fails.length > 0) - (b.fails.length > 0)
+    || b.match - a.match
+    || b.score - a.score
+    || a.l.id - b.l.id);
+}

@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createApp } from '../server/index.js';
+import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { FetchError } from '../server/fetcher.js';
 
 async function start(fetcher) {
-  const app = createApp({ store: openDb(':memory:'), fetcher });
+  const store = openDb('memory');
+  const app = createApp({ getStore: () => store, fetcher });
   const server = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = async (method, path, body, user = 'Sam') => {
@@ -19,6 +20,7 @@ test('import -> approve -> vote, note, review, rank', async (t) => {
   const { server, call } = await start(async () => ({ html: '<title>9 Elm St #2 in Astoria, Queens | StreetEasy</title><meta name="description" content="$2,700 1 bed 1 bath">', finalUrl: 'https://streeteasy.com/x' }));
   t.after(() => server.close());
   const board = (await call('POST', '/api/boards', { name: 'Test' })).body;
+  const v0 = (await call('GET', `/api/boards/${board.id}/version`)).body.version;
 
   const imp = await call('POST', `/api/boards/${board.id}/import`, { url: 'https://streeteasy.com/x' });
   assert.equal(imp.status, 201);
@@ -44,7 +46,12 @@ test('import -> approve -> vote, note, review, rank', async (t) => {
   assert.equal(l.comments[0].body, 'Ask about laundry');
   assert.equal(l.reviews[0].rating, 4);
   assert.deepEqual(s.rankings.Sam, [manual.id, id]);
-  assert.deepEqual(s.members, ['Alex', 'Sam']);
+  assert.deepEqual(s.members, ['Sam', 'Alex']); // creator joins first; voting joins Alex
+  assert.ok(s.board.version > v0, 'changes bump the version clients poll');
+
+  await call('PATCH', `/api/boards/${board.id}`, { criteria: { price: { weight: 3, must: true, value: 3000 }, dogs: { weight: 9 }, 'bad key': { weight: 1 } } });
+  const crit = (await call('GET', `/api/boards/${board.id}`)).body.board.criteria;
+  assert.deepEqual(crit, { price: { weight: 3, must: true, value: 3000 }, dogs: { weight: 3, must: false, value: null } });
 
   // only the author can delete a note
   const cid = l.comments[0].id;

@@ -28,6 +28,7 @@ test('StreetEasy-style page: structured data + title conventions', () => {
   assert.equal(fields.image, 'https://photos.example.com/abc.jpg');
   assert.ok(fields.amenities.includes('Dishwasher'));
   assert.ok(fields.amenities.includes('Pets allowed'));
+  assert.ok(!fields.amenities.includes('No pets'));
   assert.ok(autofilled.includes('price') && !autofilled.includes('source'));
 });
 
@@ -51,6 +52,13 @@ test('pasted plain text', () => {
   assert.equal(f.baths, 1);
   assert.equal(f.sqft, 450);
   assert.equal(f.no_fee, false);
+});
+
+test('pet policy: explicit no wins, cats-only means no dogs', async () => {
+  const { extractListing: x } = await import('../server/extract.js');
+  assert.deepEqual(x({ text: 'Cats only. Laundry in building.' }).fields.amenities.sort(), ['Cats allowed', 'Laundry in building', 'No dogs']);
+  assert.deepEqual(x({ text: 'Pet friendly building. Sorry, no pets in this unit.' }).fields.amenities, ['No pets']);
+  assert.ok(x({ text: 'Dogs allowed under 50 lbs' }).fields.amenities.includes('Dogs allowed'));
 });
 
 test('garbage input yields nothing rather than wrong facts', () => {
