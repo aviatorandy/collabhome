@@ -1,4 +1,5 @@
 // AptPilot client: plain DOM, no build step.
+import { findDupes, unitLabel } from './dedupe.js';
 import { CRITERIA, KEY_AMENITIES, amenityState, setAmenities, rankListings, looksUnavailable, INCOME_X_DEFAULT, dayNum } from './score.js';
 
 // ---------- tiny helpers ----------
@@ -592,6 +593,35 @@ const PIPE = [
   ['signed', 'Signed 🎉', 'Done'],
 ];
 const stageLabel = (k) => (STAGES.find(([v]) => v === k) || STAGES[0])[1];
+// ---------- duplicates ----------
+const placeName = (l) => (l.title || l.address || 'this place') + unitText(l);
+const whoAdded = (l) => (l.added_by && l.added_by !== me.name ? l.added_by : l.added_by ? 'You' : 'Someone');
+// Banner for a place that may already be on the board. `onOpen` drops the new
+// copy and opens the existing one; `onKeep` hides the banner.
+function dupeNote(d, { onOpen, onKeep }) {
+  if (!d.same && !d.maybe) return null;
+  const status = (x) => (x.status === 'archived' ? ' (archived)' : x.status === 'pending' ? ' (waiting for approval)' : x.stage && x.stage !== 'interested' ? ` (${stageLabel(x.stage)})` : '');
+  const street = (x) => (x.address || x.title || '').split(',')[0].replace(/\s*(#|apt\.?|unit)\s*\S+$/i, '');
+  const opts = d.same ? [d.same] : d.maybes;
+  const box = h('div', { class: 'note dupe' },
+    d.same ? h('b', {}, `${whoAdded(d.same)} already added ${placeName(d.same)}${status(d.same)}.`)
+      : opts.length === 1 ? h('b', {}, `There’s already a place at ${street(opts[0])} (${unitLabel(opts[0])})${status(opts[0])}. Same unit?`)
+        : h('b', {}, `You already have ${opts.length} places at ${street(opts[0])}: ${opts.map(unitLabel).join(', ')}. Is this one of them?`),
+    h('div', { class: 'row wrap', style: 'margin-top:8px' },
+      ...opts.map((x) => h('button', { class: 'small primary', onclick: () => onOpen(x) }, d.same ? 'Open it' : `Yes, open ${unitLabel(x)}`)),
+      h('button', { class: 'small', onclick: () => { box.remove(); onKeep?.(); } }, d.same ? 'Add anyway' : 'It’s a different unit')));
+  return box;
+}
+// "🏢 Also in this building: #5A · #7C" (clickable)
+function buildingLine(l, { chip = false } = {}) {
+  const dd = findDupes(l, state.listings);
+  const sibs = [...dd.building, ...dd.maybes].filter((x) => x.status !== 'pending');
+  if (!sibs.length) return null;
+  const open = (x) => (e) => { e.stopPropagation(); e.preventDefault(); closeModal(); openDetail(x.id); };
+  if (chip) return h('span', { class: 'chip', title: 'Other units you saved in this building', onclick: open(sibs[0]), style: 'cursor:pointer' }, `🏢 Also ${sibs.map(unitLabel).join(', ')}`);
+  return h('div', { class: 'small muted', style: 'margin-top:6px' }, '🏢 Also in this building: ', ...sibs.flatMap((x, i) => [i ? ' · ' : '', h('a', { href: '#', onclick: open(x) }, `${unitLabel(x)}${x.price ? ` (${fmtMoney(x.price)})` : ''}`)]));
+}
+
 // "Added by Andy · 3d ago · Tour requested by Dana · 1h ago"
 function trail(l) {
   const bits = [];
@@ -799,6 +829,7 @@ function card(l, { rank, info, draggable, isNew, pending: isPending }) {
         info?.fit != null ? h('span', { class: 'chip ' + (info.fit >= 70 ? 'good' : ''), title: info.parts.map((p) => `${p.label}: ${p.value}`).join('\n') }, `Fit ${info.fit}`) : null,
         info?.fails.length ? h('span', { class: 'chip bad', title: 'Fails a must-have' }, `✗ ${info.fails.join(', ')}`) : null,
         info?.checks?.length && !info.fails.length ? h('span', { class: 'chip warn', title: 'Must-have we have no info on yet. Open the place and set it.' }, `? Check ${info.checks.join(', ').toLowerCase()}`) : null,
+        isPending ? null : buildingLine(l, { chip: true }),
         l.transit ? h('span', { class: 'chip', title: 'Nearest subway, from the listing' }, `🚇 ${l.transit}${l.transit_min ? ` · ${l.transit_min} min` : ''}`) : null,
         ...petChips(l),
         info && !info.match && info.ups.length && info.waitingOn.length ? h('span', { class: 'chip' }, `Waiting on ${info.waitingOn.join(', ')}`) : null,
@@ -1507,9 +1538,18 @@ function listingForm(l = {}, { highlight = [], save = null, reopen = null } = {}
 function manualAdd(prefill = {}, photos = []) {
   const form = listingForm(prefill);
   const save = h('button', { class: 'primary' }, 'Add to board');
+  const warn = h('div');
+  let checked = false;
   save.onclick = async () => {
     const data = form.read();
     if (!data.title && !data.address) return toast('Add at least a title or address');
+    const d = findDupes(data, state.listings);
+    if (!checked && (d.same || d.maybe)) {
+      checked = true;
+      warn.replaceChildren(dupeNote(d, { onOpen: (x) => { closeModal(); openDetail(x.id); }, onKeep: () => save.click() }));
+      warn.scrollIntoView({ block: 'nearest' });
+      return;
+    }
     save.disabled = true;
     await ensureName();
     const l = await api('POST', `/api/boards/${state.boardId}/listings`, data);
@@ -1519,7 +1559,7 @@ function manualAdd(prefill = {}, photos = []) {
     await refresh();
     openDetail(l.id);
   };
-  showModal([h('h2', {}, 'Add a place manually'), photos.length ? h('p', { class: 'small muted' }, `📷 ${photos.length} photo(s) will be attached.`) : null, form, h('div', { class: 'row', style: 'margin-top:16px;justify-content:flex-end' }, h('button', { onclick: closeModal }, 'Cancel'), save)]);
+  showModal([h('h2', {}, 'Add a place manually'), photos.length ? h('p', { class: 'small muted' }, `📷 ${photos.length} photo(s) will be attached.`) : null, form, warn, h('div', { class: 'row', style: 'margin-top:16px;justify-content:flex-end' }, h('button', { onclick: closeModal }, 'Cancel'), save)]);
 }
 
 // ---------- review (human approval of autofill) ----------
@@ -1538,8 +1578,13 @@ function openReview(id) {
   };
   const saveDraft = async () => { await api('PATCH', `/api/listings/${id}`, form.read()); closeModal(); toast('Saved. Still waiting for approval.'); };
   const discard = async () => { if (confirm('Discard this import?')) { await api('DELETE', `/api/listings/${id}`); closeModal(); toast('Discarded'); } };
+  const d = findDupes(l, state.listings);
+  const dupe = dupeNote(d, { onOpen: async (old) => {
+    await api('DELETE', `/api/listings/${id}`); closeModal(); await refresh(); openDetail(old.id); toast('Opened the one already on the board');
+  } });
   showModal([
     h('h2', {}, 'Review autofilled details'),
+    dupe,
     l.import_note ? h('div', { class: 'note ok' }, l.import_note, ' ', l.added_by ? `Imported by ${l.added_by}.` : '') : null,
     h('p', { class: 'muted small' }, 'Fields marked ', h('span', { class: 'auto-tag' }, 'AUTO'), ' were filled in automatically. Check them against the listing, fix anything wrong, then approve.'),
     photoSection(l),
@@ -1605,6 +1650,7 @@ function openDetail(id, { edit = false } = {}) {
           h('div', { class: 'byline' }, h('span', { class: 'dot' }), (l.stage && l.stage !== 'interested' ? stageLabel(l.stage).toUpperCase() : 'ADDED'),
             h('span', { class: 'muted' }, l.source ? ` · ${l.source}` : '')),
           trail(l) ? h('div', { class: 'trail' }, trail(l)) : null,
+          buildingLine(l),
           safeUrl(l.url) ? h('a', { class: 'listing-link', href: l.url, target: '_blank', rel: 'noopener noreferrer' }, `View listing on ${l.source || 'the site'} ↗`) : null),
         voteButtons(l)),
       l.status === 'approved' && !['passed', 'unavailable'].includes(l.stage) ? stageStepper(l) : null,
