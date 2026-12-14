@@ -132,9 +132,9 @@ function renderHome() {
   name.addEventListener('keydown', (e) => { if (e.key === 'Enter') create(); });
   const recent = JSON.parse(localStorage.getItem('ch:boards') || '[]');
   $app().replaceChildren(h('div', { class: 'hero-home' },
-    h('h1', {}, '🏠 CollabHome'),
+    h('h1', {}, 'COLLABHOME'),
     h('p', { class: 'muted' }, 'Hunt for a place together. Paste a StreetEasy, Apartments.com or Zillow link, we autofill the details, someone approves them, and everyone ranks, votes, reviews and comments.'),
-    h('div', { class: 'row', style: 'margin:22px 0' }, name, h('button', { class: 'primary', onclick: create, style: 'white-space:nowrap' }, 'Start a board')),
+    h('div', { class: 'row', style: 'margin:22px 0' }, name, h('button', { class: 'primary pill', onclick: create, style: 'white-space:nowrap' }, 'Start a board')),
     recent.length ? h('div', {}, h('h4', { class: 'muted' }, 'Your boards'),
       h('ul', {}, recent.map((b) => h('li', {}, h('a', { href: `/b/${b.id}` }, b.name))))) : null,
   ));
@@ -220,10 +220,10 @@ function render() {
   nameInput.addEventListener('change', () => api('PATCH', `/api/boards/${state.boardId}`, { name: nameInput.value.trim() || state.board.name }));
 
   const tabs = [
-    ['rank', '☰ List'],
-    ['mine', 'My order'],
-    ['review', 'Needs review', pending().length],
-    ['archived', 'Archived', null],
+    ['rank', '⭐ top picks'],
+    ['mine', '✋ my order'],
+    ['review', '📝 needs review', pending().length],
+    ['archived', '🗄 archived', null],
   ];
   const tabEl = h('div', { class: 'tabs' }, tabs.map(([k, label, count]) => h('button', {
     class: state.tab === k ? 'active' : '', onclick: () => { state.tab = k; localStorage.setItem('ch:tab', k); render(); },
@@ -235,10 +235,10 @@ function render() {
       nameInput,
       h('div', { class: 'members', title: 'People on this board' }, state.members.map((m) => h('span', { class: 'avatar' + (m === me.name ? ' me' : ''), title: m === me.name ? `${m} (you, click to rename)` : m, onclick: m === me.name ? askName : null }, m.slice(0, 1).toUpperCase()))),
       h('span', { class: 'spacer' }),
-      h('button', { onclick: showCriteria }, '🎯 Criteria'),
-      h('button', { onclick: shareBoard }, '🔗 Invite'),
-      h('button', { onclick: showBookmarklet }, '🔖 Import'),
-      h('button', { class: 'primary', onclick: () => showAdd() }, '+ Add place'),
+      h('button', { class: 'pill hide-sm', onclick: showCriteria }, '🎯 criteria'),
+      h('button', { class: 'pill', onclick: shareBoard }, '🔗 invite'),
+      h('button', { class: 'pill hide-sm', onclick: showBookmarklet }, '🔖 import'),
+      h('button', { class: 'primary pill', onclick: () => showAdd() }, '+ add place'),
     )),
     h('main', {}, tabEl, renderTab()),
   );
@@ -378,11 +378,11 @@ function card(l, { rank, info, draggable, isNew, pending: isPending }) {
     thumbCycler(l),
     h('div', {},
       h('h3', {}, l.title || l.address || 'Untitled place', l.unit && !(l.title || '').includes(l.unit) ? ` #${l.unit}` : ''),
-      h('div', { class: 'muted small' }, [l.neighborhood, l.address && l.address !== l.title ? l.address : null].filter(Boolean).join(' · ')),
+      h('div', { class: 'sub' }, [l.neighborhood, l.address && l.address !== l.title ? l.address : null].filter(Boolean).join(' · ')),
       factsLine(l),
       h('div', { class: 'meta' },
         stageChip(l),
-        info?.match ? h('span', { class: 'chip match', title: 'Everyone gave this a thumbs up' }, '✨ Match') : null,
+        info?.match ? h('span', { class: 'chip match', title: 'Everyone gave this a thumbs up' }, 'MATCH') : null,
         info?.fit != null ? h('span', { class: 'chip ' + (info.fit >= 70 ? 'good' : ''), title: info.parts.map((p) => `${p.label}: ${p.value}`).join('\n') }, `Fit ${info.fit}`) : null,
         info?.fails.length ? h('span', { class: 'chip bad', title: 'Fails a must-have' }, `✗ ${info.fails.join(', ')}`) : null,
         info && !info.match && info.ups.length && info.waitingOn.length ? h('span', { class: 'chip' }, `Waiting on ${info.waitingOn.join(', ')}`) : null,
@@ -689,7 +689,7 @@ function photoSection(l) {
   const sec = h('div', { class: 'section photo-section' },
     h('h4', {}, `Photos (${l.photos.length}/${MAX_PHOTOS})`),
     grid,
-    h('p', { class: 'small muted', style: 'margin:6px 0 0' }, room > 0 ? 'Drag a photo or screenshot here, paste with ⌘V / Ctrl+V, or tap + to pick one.' : 'Delete a photo (open it, then Delete) to swap in another.'));
+    h('p', { class: 'small muted', style: 'margin:6px 0 0' }, room > 0 ? 'Drag a photo or screenshot here, paste with ⌘V / Ctrl+V, or tap + to pick one.' : 'To swap a photo, open it and tap Delete.'));
   dropTarget(sec, addFiles);
   sec.pasteFiles = addFiles;
   return sec;
@@ -964,7 +964,6 @@ function openDetail(id, { edit = false } = {}) {
     if (!l) return closeModal();
     box.replaceChildren(...[
       h('button', { class: 'close', onclick: closeModal }, '✕'),
-      coverOf(l) ? h('img', { class: 'hero', src: coverOf(l), referrerpolicy: 'no-referrer', onclick: () => l.photos.length && lightbox(l, 0), onerror: (e) => e.target.remove() }) : null,
       h('div', { class: 'body' }, editing ? editView(l) : detailBody(l))].filter(Boolean));
   };
   const editView = (l) => {
@@ -976,36 +975,41 @@ function openDetail(id, { edit = false } = {}) {
   };
   const detailBody = (l) => {
     const facts = [
-      ['Price', l.price ? fmtMoney(l.price) + (l.sqft ? ` ($${(l.price / l.sqft).toFixed(2)}/ft²)` : '') : null],
-      ['Layout', [bedsLabel(l.beds), l.baths != null ? `${fmtNum(l.baths)} bath` : null, l.sqft ? `${fmtNum(l.sqft)} ft²` : null].filter(Boolean).join(' · ') || null],
-      ['Address', [l.address, l.unit ? `Unit ${l.unit}` : null].filter(Boolean).join(', ') || null],
-      ['Neighborhood', l.neighborhood],
+      ['Price per ft²', l.price && l.sqft ? `$${(l.price / l.sqft).toFixed(2)}` : null],
       ['Broker fee', l.no_fee === true ? 'No fee' : l.no_fee === false ? 'Yes' : null],
       ['Available', l.available],
       ...boardFields().map((f) => [f.label, f.type === 'link' && safeUrl(l.extra?.[f.id]) ? h('a', { href: l.extra[f.id], target: '_blank', rel: 'noopener noreferrer' }, 'Open ↗') : (fmtExtra(f, l.extra?.[f.id]) || h('span', { class: 'muted' }, '—'))]),
       ...l.custom.map((c) => [c.key || 'Note', c.value]),
     ].filter(([, v]) => v);
+    const layout = [bedsLabel(l.beds), l.baths != null ? `${fmtNum(l.baths)} ba` : null, l.sqft ? `${fmtNum(l.sqft)} ft²` : null].filter(Boolean).join(' • ');
+    const where = [l.neighborhood, l.address, l.unit ? `Unit ${l.unit}` : null].filter(Boolean).join(' • ');
     return h('div', {},
-      h('div', { class: 'row', style: 'align-items:flex-start' },
+      h('div', { class: 'row title-row' },
         h('div', { class: 'spacer' },
-          h('h2', { style: 'margin-bottom:2px' }, l.title || l.address || 'Untitled place'),
-          h('div', { class: 'muted small' }, l.added_by ? `Added by ${l.added_by}` : '', l.approved_by && l.approved_by !== l.added_by ? ` · approved by ${l.approved_by}` : '', l.source ? ` · ${l.source}` : '')),
+          h('h2', { class: 'place-title' }, l.title || l.address || 'Untitled place'),
+          h('div', { class: 'row wrap', style: 'gap:10px;margin-top:6px' },
+            l.price ? h('span', { class: 'badge' }, fmtMoney(l.price)) : null,
+            layout ? h('span', { class: 'lead muted' }, layout) : null),
+          h('div', { class: 'byline' }, h('span', { class: 'dot' }), (l.stage && l.stage !== 'interested' ? stageLabel(l.stage).toUpperCase() : 'ADDED'),
+            h('span', { class: 'muted' }, l.added_by ? ` · by ${l.added_by}` : '', l.source ? ` · ${l.source}` : ''))),
         voteButtons(l)),
-      h('div', { class: 'row wrap', style: 'margin:12px 0' },
-        safeUrl(l.url) ? h('a', { href: l.url, target: '_blank', rel: 'noopener noreferrer' }, h('button', {}, `Open on ${l.source || 'site'} ↗`)) : null,
-        h('button', { onclick: () => { editing = true; draw(l); } }, '✎ Edit details'),
-        l.status === 'archived'
-          ? h('button', { onclick: () => api('PATCH', `/api/listings/${l.id}`, { status: 'approved' }).then(() => toast('Restored')) }, 'Restore')
-          : h('button', { onclick: () => api('PATCH', `/api/listings/${l.id}`, { status: 'archived' }).then(() => { closeModal(); toast('Archived'); }) }, 'Archive'),
-        h('button', { class: 'ghost danger', onclick: async () => { if (confirm('Delete this place and all its comments and reviews?')) { await api('DELETE', `/api/listings/${l.id}`); closeModal(); toast('Deleted'); } } }, 'Delete')),
-      facts.length ? h('dl', { class: 'facts-table' }, facts.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])) : null,
-      l.amenities.length ? h('div', { class: 'row wrap', style: 'margin-top:10px' }, l.amenities.map((a) => h('span', { class: 'chip good' }, a))) : null,
-      l.description ? h('details', { style: 'margin-top:10px' }, h('summary', { class: 'small muted' }, 'Listing description'), h('p', { class: 'small', style: 'white-space:pre-wrap' }, l.description)) : null,
-      l.status === 'approved' ? statusSection(l) : null,
       photoSection(l),
+      where ? h('p', { class: 'where' }, where) : null,
+      facts.length ? h('div', { class: 'boxed' }, h('h4', {}, 'Details'),
+        h('dl', { class: 'facts-table' }, facts.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])),
+        l.amenities.length ? h('div', { class: 'row wrap', style: 'margin-top:12px' }, l.amenities.map((a) => h('span', { class: 'chip good' }, a))) : null,
+        l.description ? h('details', { style: 'margin-top:10px' }, h('summary', { class: 'small muted' }, 'Listing description'), h('p', { class: 'small', style: 'white-space:pre-wrap' }, l.description)) : null) : null,
+      l.status === 'approved' ? statusSection(l) : null,
       whySection(l),
       reviewSection(l),
-      commentSection(l));
+      commentSection(l),
+      h('div', { class: 'action-bar' },
+        safeUrl(l.url) ? h('a', { href: l.url, target: '_blank', rel: 'noopener noreferrer' }, h('button', { class: 'pill' }, `↗ ${l.source || 'listing'}`)) : null,
+        h('button', { class: 'pill', onclick: () => { editing = true; draw(l); } }, '✎ edit'),
+        l.status === 'archived'
+          ? h('button', { class: 'pill', onclick: () => api('PATCH', `/api/listings/${l.id}`, { status: 'approved' }).then(() => toast('Restored')) }, '↺ restore')
+          : h('button', { class: 'pill', onclick: () => api('PATCH', `/api/listings/${l.id}`, { status: 'archived' }).then(() => { closeModal(); toast('Archived'); }) }, '🗄 archive'),
+        h('button', { class: 'pill danger', onclick: async () => { if (confirm('Delete this place and all its comments and reviews?')) { await api('DELETE', `/api/listings/${l.id}`); closeModal(); toast('Deleted'); } } }, 'delete')));
   };
   draw(state.listings.find((x) => x.id === id));
   // Don't redraw under someone mid-typing; catch up when they leave the field.
