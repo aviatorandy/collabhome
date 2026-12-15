@@ -12,6 +12,7 @@ const SOURCES = [
   [/craigslist\.org$/, 'Craigslist'],
   [/hotpads\.com$/, 'HotPads'],
   [/renthop\.com$/, 'RentHop'],
+  [/housingconnect\.nyc\.gov$/, 'Housing Connect'],
   [/compass\.com$/, 'Compass'],
   [/corcoran\.com$/, 'Corcoran'],
   [/elliman\.com$/, 'Douglas Elliman'],
@@ -21,12 +22,12 @@ const SOURCES = [
 
 const AMENITIES = [
   ['In-unit laundry', /\b(washer\s*\/\s*dryer|w\/d)\s*(in[\s-]unit)?\b|in[\s-]unit (laundry|washer)/i],
-  ['Laundry in building', /laundry (in|on-site|room|in building)|on-site laundry|shared laundry/i],
+  ['Laundry in building', /laundry (in|on-site|room|in building)|on-?site laundry|shared laundry/i],
   ['Dishwasher', /\bdishwasher\b/i],
   ['Doorman', /\bdoorman\b|\bconcierge\b/i],
   ['Elevator', /\belevator\b/i],
   ['Gym', /\b(gym|fitness (center|room))\b/i],
-  ['Outdoor space', /\b(balcony|terrace|patio|private outdoor|backyard|(?:private|shared|common) garden|garden (?:access|apartment|unit))\b/i],
+  ['Outdoor space', /\b(balcony|terrace|patio|private outdoor|outdoor space|backyard|(?:private|shared|common) garden|garden (?:access|apartment|unit))\b/i],
   ['Roof deck', /\broof\s?(deck|top|terrace)\b/i],
   ['No pets', /\bno pets\b|\bpets? (are )?not (allowed|permitted)\b/i],
   ['No dogs', /\bno dogs\b|\bdogs? (are )?not (allowed|permitted)\b|\bcats only\b/i],
@@ -274,8 +275,9 @@ export function printedPage(text) {
   let title = head[1].trim();
   if (!title) title = (t.slice(head.index + head[0].length).match(/^\s*(.+)$/m) || [])[1]?.trim() || '';
   let url = null;
-  const u = t.match(/https?:\/\/[^\s…]+/);
-  if (u) { try { const x = new URL(u[0]); x.search = ''; x.hash = ''; url = x.toString(); } catch {} }
+  // The footer line ("https://site/page 1/2") names the page; a banner link may come first.
+  const u = t.match(/(https?:\/\/[^\s…]+)[ \t]+\d+\/\d+[ \t]*$/m) || t.match(/https?:\/\/[^\s…]+/);
+  if (u) { try { const x = new URL(u[1] || u[0]); x.search = ''; x.hash = ''; url = x.toString(); } catch {} }
   const body = t.split('\n').filter((l) => !/^\s*\d{1,2}\/\d{1,2}\/\d{2,4},\s+\d{1,2}:\d{2}/.test(l) && !/^\s*https?:\/\//.test(l) && l.trim() !== title).join('\n');
   return { title: title || null, url, text: body };
 }
@@ -425,6 +427,11 @@ export function extractListing(parts) {
     const m = name && body.match(new RegExp(`\\b${name}\\s+(?:[A-Za-z]+\\.?\\s+)?(?:#|apt\\.?\\s*|unit\\s+)([0-9][A-Za-z0-9-]{0,4}|[A-Za-z][0-9][A-Za-z0-9-]{0,3})\\b`, 'i'));
     if (m) { f.unit = m[1].toUpperCase(); }
   }
+  if (source === 'Housing Connect') {
+    const hc = housingConnect(body);
+    if (!('beds' in hc)) delete f.beds; // the page's "1 Bedroom" heading isn't this place's size
+    Object.assign(f, hc);
+  }
   if (!f.title && f.address) f.title = f.address.split(',')[0];
   // Max people: few listings say. Read it when stated, else mark N/A so it
   // doesn't sit as a "Check" item on every import.
@@ -432,4 +439,46 @@ export function extractListing(parts) {
   const occDefault = !occ;
   f.max_occupants = occ && +occ[1] >= 1 ? Number(occ[1]) : 99;
   return { fields: f, autofilled: Object.keys(f).filter((k) => !['url', 'source', 'stage'].includes(k) && !(k === 'max_occupants' && occDefault)) };
+}
+
+// NYC Housing Connect lottery page: one building, many unit types, each with
+// its own rent and household-size range. Price is the lowest rent; the full
+// table goes in the description so the group can pick the unit type.
+export function housingConnect(body) {
+  const lines = body.split('\n').map((x) => x.trim()).filter(Boolean);
+  const out = {};
+  const addrAt = lines.findIndex((x) => new RegExp(`^\\d{1,6}[A-Za-z]?(?:-\\d+)?\\s+.*\\b${STREET}\\b`, 'i').test(x));
+  if (addrAt >= 0) {
+    out.address = lines[addrAt].replace(/\s+/g, ' ');
+    const name = lines[addrAt - 1];
+    if (name && !/housing connect|^nyc$/i.test(name) && name.length < 80) out.title = name;
+  }
+  const deadline = body.match(/application deadline\s*\n?\s*([A-Z][a-z]+ \d{1,2}, \d{4})/i);
+  const tr = body.match(/nearby transit options:?\s*\n?\s*((?:[A-Z0-9]{1,4}[ \t]+)*[A-Z0-9]{1,4})[ \t]*$/im);
+  if (tr) { out.transit = tr[1].replace(/\s+/g, ' '); delete out.transit_min; }
+  if (/no application fee/i.test(body)) out.app_fee = 0;
+  // "Studios / 1 Bedroom / 2 Bedrooms" sections; each row: sizes, income ranges, rent, units.
+  const table = body.slice(body.search(/available units/i) >>> 0).replace(/\s+/g, ' ');
+  const types = [];
+  const secRe = /\b(Studios?|\d+ Bedrooms?)\b(.*?)(?=\b(?:Studios?|\d+ Bedrooms?)\b|$)/gi;
+  for (const [, label, rows] of table.matchAll(secRe)) {
+    const rowRe = /((?:\b\d\s+)+)((?:\$[\d,]+(?:\.\d\d)?\s*-\s*\$[\d,]+(?:\.\d\d)?\s+)+)\$?([\d,]{3,6})(?:\.\d\d)?\s+(\d{1,4})\b/g;
+    const rs = [...rows.matchAll(rowRe)].map((m) => ({ sizes: m[1].trim().split(/\s+/).map(Number), rent: +m[3].replace(/,/g, ''), units: +m[4] }));
+    if (!rs.length) continue;
+    const beds = /studio/i.test(label) ? 0 : parseInt(label, 10);
+    const rents = rs.map((r) => r.rent); const sizes = rs.flatMap((r) => r.sizes);
+    types.push({ beds, lo: Math.min(...rents), hi: Math.max(...rents), sMin: Math.min(...sizes), sMax: Math.max(...sizes), units: rs.reduce((a, r) => a + r.units, 0) });
+  }
+  const money = (n) => `$${n.toLocaleString('en-US')}`;
+  if (types.length) {
+    out.price = Math.min(...types.map((t) => t.lo));
+    if (types.length === 1) out.beds = types[0].beds; // several types: the group picks
+  }
+  const rows = types.map((t) => `${t.beds ? `${t.beds} BR` : 'Studio'}: ${money(t.lo)}${t.hi > t.lo ? `–${money(t.hi)}` : ''}/mo · household of ${t.sMin}${t.sMax > t.sMin ? `–${t.sMax}` : ''} · ${t.units} units`);
+  out.description = [
+    `Housing lottery${deadline ? `. Apply by ${deadline[1]}` : ''}. Income limits apply; rent depends on unit type and income band.`,
+    rows.join('\n'),
+    /tenant pays electricity/i.test(body) ? 'Tenant pays electricity.' : null,
+  ].filter(Boolean).join('\n\n').slice(0, 1500);
+  return out;
 }

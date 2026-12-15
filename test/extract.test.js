@@ -240,3 +240,51 @@ test('max people: read when stated, otherwise N/A (not marked as autofilled)', (
   assert.equal(said.fields.max_occupants, 2);
   assert.ok(said.autofilled.includes('max_occupants'));
 });
+
+test('Housing Connect lottery: building, lowest rent, unit table (PDF and live-page text)', () => {
+  const pdf = `12/15/26, 11:12 AM Lottery Details -Housing Connect
+NYC
+Housing Connect https://nyc.gov/housingconnect
+Greenpoint Complex
+200 McGuinnes Boulevard, Brooklyn
+240 Greenpoint Avenue, Brooklyn
+No application fee • No broker's fee • Smoke-free
+Application deadline
+March 10, 2019
+Nearby Transit Options:
+2 3 4 L
+Amenities
+Doorman Building • Onsite Laundry Services • Pet Friendly • Fitness Center
+ Available Units and Income Requirements
+Studios
+Household Size Household Income Monthly rent Units Available
+1 $15,429.00 - $21,930.00 395 4
+1 $32,606.00 - $43,860.00 896 20
+1 Bedroom
+Household Size Household Income Monthly rent Units Available
+1
+2
+$16,560.00 - $21,930.00
+$16,560.00 - $25,050.00
+426 10
+3. Tenant pays electricity.
+https://housingconnect.nyc.gov/PublicWeb/details/7767 1/1`;
+  const p = printedPage(pdf);
+  const { fields: f } = extractListing({ url: p.url, title: p.title, text: p.text });
+  assert.equal(f.source, 'Housing Connect');
+  assert.equal(f.url, 'https://housingconnect.nyc.gov/PublicWeb/details/7767');
+  assert.equal(f.title, 'Greenpoint Complex');
+  assert.equal(f.address, '200 McGuinnes Boulevard, Brooklyn');
+  assert.equal(f.price, 395);
+  assert.equal(f.beds, undefined);
+  assert.equal(f.app_fee, 0);
+  assert.equal(f.no_fee, true);
+  assert.equal(f.transit, '2 3 4 L');
+  assert.match(f.description, /Apply by March 10, 2019/);
+  assert.match(f.description, /1 BR: \$426\/mo · household of 1–2 · 10 units/);
+  // Bookmarklet capture of the live page: table cells come tab-separated.
+  const live = 'Greenpoint Complex\n200 McGuinnes Boulevard, Brooklyn\nAvailable Units and Income Requirements\nStudios\nHousing Size\tIncome\n1\t$15,429.00 - $21,930.00\t$395\t4';
+  const g = extractListing({ url: 'https://housingconnect.nyc.gov/PublicWeb/details/1', title: 'Lottery Details -Housing Connect', text: live }).fields;
+  assert.equal(g.price, 395);
+  assert.equal(g.beds, 0);
+});
