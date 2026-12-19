@@ -477,6 +477,8 @@ function render() {
     class: state.tab === k ? 'active' : '', onclick: () => { state.tab = k; localStorage.setItem('ch:tab', k); render(); },
   }, label, count ? h('span', { class: 'count' }, count) : null)));
 
+  const hadFocus = document.activeElement === searchBox;
+  const body = h('div', { id: 'tabbody' }, searchQ() ? renderSearch() : renderTab());
   $app().replaceChildren(
     h('header', { class: 'top' }, h('div', { class: 'inner' },
       h('a', { class: 'brand', href: '/' }, '🏠'),
@@ -493,12 +495,54 @@ function render() {
     h('main', {}, access().owned && !canEditBoard() ? h('div', { class: 'example-bar' },
       h('span', {}, access().role === 'viewer' ? '👀 You can view this board. The owner can give you edit access.' : account ? '👀 View only. Ask the owner for an invite link to edit.' : '👀 View only. Sign in if you’re on this board.'),
       account ? null : h('button', { class: 'primary pill', onclick: () => showSignIn() }, 'Sign in')) : null,
-      isExample(state.board.name) ? h('div', { class: 'example-bar' }, h('span', {}, '👀 This is an example board. Click around, vote, move places along.'), h('a', { class: 'primary pill', href: '/' }, 'Start your own →')) : null, tabEl, renderTab()),
+      isExample(state.board.name) ? h('div', { class: 'example-bar' }, h('span', {}, '👀 This is an example board. Click around, vote, move places along.'), h('a', { class: 'primary pill', href: '/' }, 'Start your own →')) : null, h('div', { class: 'tabs-row' }, tabEl, searchWrap), body),
   );
+  if (hadFocus) { searchBox.focus(); }
   if (state.openId) {
     const l = state.listings.find((x) => x.id === state.openId);
     if (l && openModal?.listingId === l.id) openModal.refresh?.(l);
   }
+}
+
+// ---------- search (address, unit, notes, comments… across every tab) ----------
+const searchBox = h('input', { type: 'search', class: 'search', placeholder: '🔍 Search places', 'aria-label': 'Search places' });
+const searchWrap = h('div', { class: 'search-wrap' }, searchBox);
+const searchQ = () => searchBox.value.trim().toLowerCase();
+searchBox.addEventListener('input', () => document.getElementById('tabbody')?.replaceChildren(searchQ() ? renderSearch() : renderTab()));
+searchBox.addEventListener('keydown', (e) => { if (e.key === 'Escape') { searchBox.value = ''; searchBox.dispatchEvent(new Event('input')); } });
+function searchText(l) {
+  return [l.title, l.address, l.unit && `#${l.unit} ${l.unit}`, l.neighborhood, l.transit, l.source, l.added_by, l.description, l.tour_note,
+    ...(l.amenities || []), ...(l.comments || []).map((c) => `${c.user} ${c.body}`), ...(l.reviews || []).map((r) => r.body)]
+    .filter(Boolean).join(' \n ').toLowerCase();
+}
+function renderSearch() {
+  const q = searchQ();
+  const words = q.split(/\s+/).filter(Boolean);
+  const hits = state.listings.filter((l) => { const t = searchText(l); return words.every((w) => t.includes(w)); });
+  const where = (l) => (l.status === 'archived' ? 'Archived' : null);
+  // When the hit isn't in the name or address, show the bit of text that matched.
+  const snippet = (l) => {
+    const head = [l.title, l.address, l.unit && `#${l.unit}`].filter(Boolean).join(' ').toLowerCase();
+    if (words.every((w) => head.includes(w))) return null;
+    const w = words.find((x) => !head.includes(x));
+    const extra = [l.description, l.tour_note, ...(l.comments || []).map((c) => `${c.user}: ${c.body}`), ...(l.reviews || []).map((r) => r.body),
+      l.neighborhood, l.transit, ...(l.amenities || []), l.source, l.added_by].filter(Boolean).map((x) => String(x).replace(/\s+/g, ' '));
+    const t = extra.find((x) => x.toLowerCase().includes(w)); if (!t) return null;
+    const i = t.toLowerCase().indexOf(w);
+    return (i > 40 ? '…' : '') + t.slice(Math.max(0, i - 40), i + 60).trim() + (i + 60 < t.length ? '…' : '');
+  };
+  const clear = h('button', { class: 'small ghost', onclick: () => { searchBox.value = ''; searchBox.dispatchEvent(new Event('input')); } }, 'Clear');
+  if (!hits.length) return h('div', { class: 'hint' }, `No places match “${searchBox.value.trim()}”. `, clear);
+  return h('div', { class: 'list' },
+    h('p', { class: 'muted small' }, `${hits.length} ${hits.length === 1 ? 'place matches' : 'places match'} “${searchBox.value.trim()}” `, clear),
+    hits.map((l) => {
+      const el = card(l, { pending: l.status === 'pending' });
+      const w = where(l);
+      if (w) el.querySelector('.meta')?.prepend(h('span', { class: 'chip' }, w));
+      const sn = snippet(l);
+      if (sn) el.querySelector('.meta')?.after(h('div', { class: 'trail' }, `Found in: ${sn}`));
+      return el;
+    }));
 }
 
 function renderTab() {
