@@ -495,7 +495,7 @@ function render() {
     h('main', {}, access().owned && !canEditBoard() ? h('div', { class: 'example-bar' },
       h('span', {}, access().role === 'viewer' ? '👀 You can view this board. The owner can give you edit access.' : account ? '👀 View only. Ask the owner for an invite link to edit.' : '👀 View only. Sign in if you’re on this board.'),
       account ? null : h('button', { class: 'primary pill', onclick: () => showSignIn() }, 'Sign in')) : null,
-      isExample(state.board.name) ? h('div', { class: 'example-bar' }, h('span', {}, '👀 This is an example board. Click around, vote, move places along.'), h('a', { class: 'primary pill', href: '/' }, 'Start your own →')) : null, h('div', { class: 'tabs-row' }, tabEl, searchWrap), body),
+      isExample(state.board.name) ? h('div', { class: 'example-bar' }, h('span', {}, '👀 This is an example board. Click around, vote, move places along.'), h('a', { class: 'primary pill', href: '/' }, 'Start your own →')) : null, h('div', { class: 'tabs-row' }, searchWrap, tabEl), body),
   );
   if (hadFocus) { searchBox.focus(); }
   if (state.openId) {
