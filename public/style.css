@@ -442,3 +442,13 @@ main { max-width: 980px; margin: 0 auto; padding: 8px 18px 60px; }
 .search-wrap { margin: 4px 0 18px; flex: 0 1 220px; }
 .search { width: 100%; border-radius: 999px; padding: 9px 16px; font-size: 15px; }
 @media (max-width: 640px) { .search-wrap { flex: 1 1 100%; margin-top: 0; order: -1; } }
+.cmt-peek { position: relative; display: inline-block; }
+.cmt-peek.has { cursor: default; text-decoration: underline dotted; text-underline-offset: 3px; }
+.cmt-pop { display: none; position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; width: 280px; max-width: 80vw; text-align: left;
+  background: #fff; color: var(--ink); border-radius: 14px; box-shadow: 0 8px 30px rgba(0,0,0,.15); padding: 10px 12px; font-size: 13px; line-height: 1.4; white-space: normal; }
+.cmt-peek.has:hover .cmt-pop, .cmt-peek.has:focus-within .cmt-pop { display: block; }
+.cmt-pop::before { content: ''; position: absolute; top: -8px; left: 0; right: 0; height: 8px; }
+.cmt-line { margin: 4px 0 6px; }
+.cmt-line .when { color: var(--muted, #888); font-size: 12px; }
+@media (hover: none) { .cmt-pop { display: none !important; } }
+.card:has(.cmt-peek:hover), .card:has(.cmt-peek:focus-within) { position: relative; z-index: 20; }

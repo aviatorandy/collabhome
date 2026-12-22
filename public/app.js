@@ -913,12 +913,24 @@ function card(l, { rank, info, draggable, isNew, pending: isPending }) {
         avgRating ? h('span', { class: 'stars', title: `${avgRating.toFixed(1)} from ${l.reviews.length} review(s)` }, stars(avgRating)) : null,
         avgRating ? ` ${l.reviews.length}  ` : '',
         l.photos.length ? `📷 ${l.photos.length}  ` : '',
-        `💬 ${l.comments.length}`) : null,
+        commentPeek(l)) : null,
       draggable ? h('div', { class: 'move' },
         h('button', { title: 'Move up', onclick: (e) => { e.stopPropagation(); moveMine(l.id, -1); } }, '▲'),
         h('button', { title: 'Move down', onclick: (e) => { e.stopPropagation(); moveMine(l.id, 1); } }, '▼')) : null),
   );
   return el;
+}
+
+// "💬 3": hover to read the latest comments without opening the place.
+function commentPeek(l) {
+  const n = l.comments.length;
+  if (!n) return h('span', { class: 'cmt-peek' }, '💬 0');
+  const last = l.comments.slice(-3);
+  return h('span', { class: 'cmt-peek has', tabindex: '0' }, `💬 ${n}`,
+    h('div', { class: 'cmt-pop', onclick: (e) => e.stopPropagation() },
+      n > 3 ? h('div', { class: 'small muted' }, `Latest 3 of ${n}`) : null,
+      last.map((c) => h('div', { class: 'cmt-line' }, h('b', {}, c.user), ' ', c.body.length > 140 ? c.body.slice(0, 140) + '…' : c.body, h('span', { class: 'when' }, ` · ${timeAgo(c.created_at)}`))),
+      h('a', { href: '#', class: 'small', onclick: (e) => { e.preventDefault(); e.stopPropagation(); openDetail(l.id); } }, 'Open to reply')));
 }
 
 async function saveMyOrder(order) {
