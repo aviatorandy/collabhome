@@ -1242,15 +1242,49 @@ function shareBoard() {
   ]);
 }
 
+// Reads the listing page in the person's own browser, so bot walls don't apply.
+// `finish` gets b, the page packed as base64, and sends it to the board.
+function captureJs(finish) {
+  return `(()=>{const m={};document.querySelectorAll('meta[property],meta[name],meta[itemprop]').forEach(e=>{const k=(e.getAttribute('property')||e.getAttribute('name')||e.getAttribute('itemprop')||'').toLowerCase();if(/^(og:|twitter:|description$|price)/.test(k)&&!(k in m))m[k]=(e.content||'').slice(0,2000)});const j=[...document.querySelectorAll('script[type="application/ld+json"]')].map(s=>s.textContent.slice(0,30000)).slice(0,8);const im=[...new Set([...document.images].filter(i=>i.naturalWidth>=500&&i.naturalHeight>=300).map(i=>i.currentSrc||i.src).filter(s=>/^https?:/.test(s)))].slice(0,2);const d={url:location.href,title:document.title,meta:m,jsonld:j,images:im,text:(document.querySelector('main')||document.body).innerText.slice(0,20000)};const b=btoa(unescape(encodeURIComponent(JSON.stringify(d))));${finish}})()`;
+}
+const boardTarget = () => `${location.origin}/b/${state.boardId}`;
 function bookmarkletCode() {
-  const target = `${location.origin}/b/${state.boardId}`;
-  // Runs on the listing page in the user's own browser, so bot walls don't apply.
-  const src = `(()=>{const m={};document.querySelectorAll('meta[property],meta[name],meta[itemprop]').forEach(e=>{const k=(e.getAttribute('property')||e.getAttribute('name')||e.getAttribute('itemprop')||'').toLowerCase();if(/^(og:|twitter:|description$|price)/.test(k)&&!(k in m))m[k]=(e.content||'').slice(0,2000)});const j=[...document.querySelectorAll('script[type="application/ld+json"]')].map(s=>s.textContent.slice(0,30000)).slice(0,8);const im=[...new Set([...document.images].filter(i=>i.naturalWidth>=500&&i.naturalHeight>=300).map(i=>i.currentSrc||i.src).filter(s=>/^https?:/.test(s)))].slice(0,2);const d={url:location.href,title:document.title,meta:m,jsonld:j,images:im,text:(document.querySelector('main')||document.body).innerText.slice(0,20000)};const b=btoa(unescape(encodeURIComponent(JSON.stringify(d))));window.open(${JSON.stringify(target)}+'#import='+b,'_blank')})()`;
-  return 'javascript:' + encodeURIComponent(src);
+  return 'javascript:' + encodeURIComponent(captureJs(`window.open(${JSON.stringify(boardTarget())}+'#import='+b,'_blank')`));
+}
+// For the iPhone Shortcut's "Run JavaScript on Web Page" step: hands back the
+// board link with the page attached; the next step ("Open URLs") opens it.
+function shortcutCode() {
+  return captureJs(`completion(${JSON.stringify(boardTarget())}+'#import='+encodeURIComponent(b))`) + ';';
 }
 
+// iPhone: Safari Share → "Save to AptPilot" (a Shortcut each group sets up once).
+function iphoneSteps() {
+  const code = shortcutCode();
+  const copy = h('button', { class: 'primary small', onclick: async () => {
+    try { await navigator.clipboard.writeText(code); copy.textContent = '✓ Copied'; } catch { prompt('Copy this', code); }
+  } }, 'Copy the script');
+  const li = (...kids) => h('li', {}, ...kids);
+  return h('div', { class: 'iphone-steps' },
+    h('h3', { class: 'section-title' }, '📱 iPhone: Share → Save to AptPilot'),
+    h('p', { class: 'muted small', style: 'margin-top:0' }, 'One person sets it up once (about 2 minutes), then sends the group the link. After that, saving is 2 taps from Safari.'),
+    h('ol', { class: 'steps' },
+      li(copy, h('span', { class: 'muted small' }, ` It saves to “${state.board.name}”.`)),
+      li('Open the ', h('b', {}, 'Shortcuts'), ' app → ', h('b', {}, '+'), '. Name it ', h('b', {}, 'Save to AptPilot'), '.'),
+      li('Add the action ', h('b', {}, 'Run JavaScript on Web Page'), '. Delete the sample code and paste the script.'),
+      li('Add the action ', h('b', {}, 'Open URLs'), '. It uses the JavaScript Result on its own.'),
+      li('Tap ', h('b', {}, 'ⓘ'), ' (or the name at the top) → turn on ', h('b', {}, 'Show in Share Sheet'), '. Tap Done.'),
+      li(h('b', {}, 'Share it with your group: '), 'long-press the Shortcut → Share → Copy iCloud Link, and text it. Friends tap it → Add Shortcut.')),
+    h('p', { class: 'small', style: 'margin-bottom:0' }, h('b', {}, 'To save a listing: '), 'open it in Safari → Share → ', h('b', {}, 'Save to AptPilot'), '. The first time, tap Allow. In the StreetEasy or Zillow app, first tap Share → Open in Safari (or copy the link into Safari).'),
+    h('p', { class: 'muted small' }, 'Use AptPilot in Safari at least once and sign in, so saves land under your name.'));
+}
+
+const isIphone = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 function showBookmarklet() {
   const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  const iphone = isIphone();
+  if (iphone) {
+    return showModal([h('h2', {}, 'Save listings in 2 taps'), iphoneSteps(), h('div', { class: 'row', style: 'justify-content:flex-end' }, h('button', { onclick: closeModal }, 'Done'))]);
+  }
   const browser = (bar, body) => h('div', { class: 'bm-browser' },
     h('div', { class: 'bm-chrome' }, h('i'), h('i'), h('i'), h('span', { class: 'bm-url' })),
     h('div', { class: 'bm-bar' }, bar), h('div', { class: 'bm-body' }, body));
@@ -1268,7 +1302,8 @@ function showBookmarklet() {
     h('div', { class: 'bm-grab' },
       h('a', { class: 'bookmarklet', href: bookmarkletCode(), onclick: (e) => { e.preventDefault(); toast('Drag it to your bookmarks bar instead of clicking'); } }, '＋ AptPilot'),
       h('span', { class: 'muted small' }, '← drag this. No bookmarks bar? Press ', h('kbd', {}, mac ? '⌘ ⇧ B' : 'Ctrl ⇧ B'))),
-    h('p', { class: 'muted small' }, `Saves to “${state.board.name}”. Make one button per board. On a phone, use + add place → 📄 Import a PDF.`),
+    h('p', { class: 'muted small' }, `Saves to “${state.board.name}”. Make one button per board.`),
+    h('details', { class: 'iphone-fold' }, h('summary', {}, '📱 On iPhone? Set up Share → Save to AptPilot'), iphoneSteps()),
     h('div', { class: 'row', style: 'justify-content:flex-end' }, h('button', { onclick: closeModal }, 'Done')),
   ]);
 }
@@ -1578,7 +1613,7 @@ function showAdd(prefill = '') {
       h('span', { class: 'muted small' }, 'On the listing, use Print → Save as PDF, then pick or drop it here (photos too).'), pdfInput),
     status,
     h('div', { class: 'row', style: 'margin-top:12px' },
-      h('a', { href: '#', class: 'small', onclick: (e) => { e.preventDefault(); showBookmarklet(); } }, '🔖 Get the 1-click save button'),
+      h('a', { href: '#', class: 'small', onclick: (e) => { e.preventDefault(); showBookmarklet(); } }, isIphone() ? '📱 Save from Safari in 2 taps' : '🔖 Get the 1-click save button'),
       h('span', { class: 'spacer' }), go),
   ]);
   drawThumbs();

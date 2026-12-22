@@ -475,3 +475,7 @@ main { max-width: 980px; margin: 0 auto; padding: 8px 18px 60px; }
   .map { height: 42vh; min-height: 260px; }
   .mapview .card { scroll-margin-top: calc(max(42vh, 260px) + 12px); }
 }
+.iphone-fold { margin: 6px 0 12px; }
+.iphone-fold summary { cursor: pointer; font-weight: 700; font-size: 14px; }
+.iphone-steps .steps { padding-left: 20px; margin: 8px 0; }
+.iphone-steps .steps li { margin: 8px 0; line-height: 1.45; }
