@@ -4,11 +4,12 @@ import { extractListing, htmlToParts, sourceFromUrl, printedPage } from './extra
 import { fetchPage, FetchError } from './fetcher.js';
 import { MAX_PHOTOS, ROLES } from './db.js';
 import { findDupes } from '../public/dedupe.js';
+import { geocode as geocodeAddress, geoQuery } from './geo.js';
 import { sendLoginEmail, mailConfigured } from './mail.js';
 
 // `getStore` returns a Promise<Store>; created lazily so a serverless cold
 // start only connects when a request needs the database.
-export function createApp({ getStore, fetcher = fetchPage }) {
+export function createApp({ getStore, fetcher = fetchPage, geocoder = geocodeAddress }) {
   const app = express();
   app.use(express.json({ limit: '2mb' }));
   const MAX_PHOTO = 4 * 1024 * 1024; // Vercel caps request bodies at 4.5 MB; the browser shrinks photos first.
@@ -238,6 +239,24 @@ export function createApp({ getStore, fetcher = fetchPage }) {
     await req.store.leaveBoard(req.board.id, req.params.name);
     await changed(req, req.board.id);
     res.status(204).end();
+  });
+
+  // Map pins: look up a few places that don't have one yet. The map view calls
+  // this until nothing is left (Nominatim allows about one request a second).
+  app.post('/api/boards/:boardId/geocode', loadBoard, async (req, res) => {
+    const todo = (await req.store.q(`SELECT id, address, title, neighborhood FROM listings
+      WHERE board_id = $1 AND geo_q IS NULL AND status <> 'archived' ORDER BY id LIMIT 4`, [req.board.id]));
+    let found = 0;
+    for (const [i, l] of todo.entries()) {
+      const q = geoQuery(l);
+      if (i && q) await new Promise((r) => setTimeout(r, 1100));
+      const pos = q ? await geocoder(q) : null;
+      if (pos) found++;
+      await req.store.setGeo(l.id, q || '', pos);
+    }
+    if (todo.length) await changed(req, req.board.id);
+    const left = await req.store.one(`SELECT count(*)::int AS n FROM listings WHERE board_id = $1 AND geo_q IS NULL AND status <> 'archived'`, [req.board.id]);
+    res.json({ looked_up: todo.length, found, remaining: left.n });
   });
 
   // Manual add (e.g. by address): goes straight on the board.

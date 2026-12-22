@@ -140,3 +140,33 @@ test('importing the same unit again opens the existing place instead of copying 
   const state = (await call('GET', `/api/boards/${board.id}`)).body;
   assert.equal(state.listings.length, 1);
 });
+
+test('map pins: geocode endpoint fills lat/lng once, and an address change clears it', async (t) => {
+  const store = openDb('memory');
+  const asked = [];
+  const app = createApp({ getStore: () => store, fetcher: async () => ({ html: '', finalUrl: 'https://x.com' }), geocoder: async (q) => { asked.push(q); return /nowhere/i.test(q) ? null : { lat: 40.69, lng: -73.94 }; } });
+  const server = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = async (method, path, body) => {
+    const res = await fetch(base + path, { method, headers: { 'content-type': 'application/json', 'x-user': 'Sam' }, body: body ? JSON.stringify({ user: 'Sam', ...body }) : undefined });
+    return res.json().catch(() => null);
+  };
+  const board = await call('POST', '/api/boards', { name: 'Map' });
+  const a = await call('POST', `/api/boards/${board.id}/listings`, { address: '210 Clarkson Avenue #231', neighborhood: 'Flatbush, Brooklyn' });
+  await call('POST', `/api/boards/${board.id}/listings`, { title: 'Cute loft' });
+  const r = await call('POST', `/api/boards/${board.id}/geocode`);
+  assert.equal(r.remaining, 0);
+  assert.deepEqual(asked, ['210 Clarkson Avenue, Flatbush, Brooklyn']);
+  let st = await call('GET', `/api/boards/${board.id}`);
+  const got = st.listings.find((l) => l.id === a.id);
+  assert.equal(got.lat, 40.69);
+  assert.equal(st.listings.find((l) => l.id !== a.id).lat, null, 'no street number: no lookup, no pin');
+  await call('POST', `/api/boards/${board.id}/geocode`);
+  assert.equal(asked.length, 1, 'looked up once');
+  await call('PATCH', `/api/listings/${a.id}`, { address: '1 Nowhere Rd' });
+  st = await call('GET', `/api/boards/${board.id}`);
+  assert.equal(st.listings.find((l) => l.id === a.id).lat, null);
+  await call('POST', `/api/boards/${board.id}/geocode`);
+  assert.equal(asked.length, 2);
+});

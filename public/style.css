@@ -454,3 +454,24 @@ main { max-width: 980px; margin: 0 auto; padding: 8px 18px 60px; }
 .card:has(.cmt-peek:hover), .card:has(.cmt-peek:focus-within) { position: relative; z-index: 20; }
 .cmt-peek { cursor: pointer; }
 @media (hover: none) { .cmt-peek { padding: 8px 10px; margin: -8px -10px; } }
+/* map view */
+.mapview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.map-side { position: sticky; top: 12px; }
+.map { height: calc(100vh - 40px); min-height: 360px; border-radius: var(--radius); overflow: hidden; box-shadow: var(--shadow); background: #e9e7ef; z-index: 0; }
+@media (min-width: 861px) {
+  .mapview .card { grid-template-columns: 40px 128px 1fr; }
+  .mapview .card .side { grid-column: 1 / -1; flex-direction: row; align-items: center; justify-content: space-between; }
+}
+.mapview .card { scroll-margin-top: 90px; }
+.mapview .card.hl { box-shadow: 0 0 0 3px var(--ink), var(--shadow); }
+.price-pin { background: none; border: 0; }
+.price-pin span { display: inline-block; transform: translate(-50%, -100%); white-space: nowrap; background: #fff; color: var(--ink); font-weight: 800; font-size: 13px;
+  padding: 4px 9px; border-radius: 999px; box-shadow: 0 2px 8px rgba(0,0,0,.25); border: 2px solid #fff; cursor: pointer; }
+.price-pin.match span { background: var(--pink); }
+.price-pin.on span { background: var(--ink); color: #fff; border-color: var(--ink); transform: translate(-50%, -100%) scale(1.12); }
+@media (max-width: 860px) {
+  .mapview { grid-template-columns: 1fr; }
+  .map-side { order: -1; position: sticky; top: 0; z-index: 5; }
+  .map { height: 42vh; min-height: 260px; }
+  .mapview .card { scroll-margin-top: calc(max(42vh, 260px) + 12px); }
+}

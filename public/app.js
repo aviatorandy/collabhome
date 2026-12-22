@@ -470,6 +470,7 @@ function render() {
     ['rank', '⭐ top picks'],
     ['pipeline', '🗂 pipeline'],
     ['mine', '✋ my order'],
+    ['map', '🗺 map'],
     pending().length ? ['review', '📝 check imports', pending().length] : null,
     ['archived', '🗄 archived', null],
   ];
@@ -502,6 +503,96 @@ function render() {
     const l = state.listings.find((x) => x.id === state.openId);
     if (l && openModal?.listingId === l.id) openModal.refresh?.(l);
   }
+}
+
+// ---------- map view: list on the left, price pins on the right ----------
+// The map element and Leaflet instance survive re-renders (the board refreshes
+// every few seconds), so zoom and position don't reset while you look around.
+const mapEl = h('div', { class: 'map' });
+const mapState = { map: null, pins: new Map(), fitted: '', geocoding: false, selected: null, loading: null };
+function loadLeaflet() {
+  if (window.L) return Promise.resolve(window.L);
+  return (mapState.loading ||= new Promise((ok, fail) => {
+    document.head.append(h('link', { rel: 'stylesheet', href: '/vendor/leaflet/leaflet.css' }));
+    const sc = h('script', { src: '/vendor/leaflet/leaflet.js' });
+    sc.onload = () => ok(window.L); sc.onerror = fail;
+    document.head.append(sc);
+  }));
+}
+const shortPrice = (p) => (p >= 10000 ? `$${Math.round(p / 1000)}k` : p >= 1000 ? `$${(p / 1000).toFixed(1).replace(/\.0$/, '')}k` : `$${p}`);
+function showOnMap(id) { state.tab = 'map'; mapState.selected = id; render(); }
+async function geocodeMissing() {
+  if (mapState.geocoding || !state.listings.some((l) => l.status !== 'archived' && l.geo_q == null)) return;
+  mapState.geocoding = true;
+  try {
+    for (let i = 0; i < 10; i++) {
+      const r = await api('POST', `/api/boards/${state.boardId}/geocode`);
+      await refresh();
+      if (!r?.remaining || !r.looked_up) break;
+    }
+  } catch {} finally { mapState.geocoding = false; }
+}
+function selectPin(id, { pan = false } = {}) {
+  mapState.selected = id;
+  for (const [pid, m] of mapState.pins) m.getElement()?.classList.toggle('on', pid === id);
+  const m = mapState.pins.get(id);
+  if (m) { m.setZIndexOffset(1000); if (pan) mapState.map.panTo(m.getLatLng()); }
+  document.querySelectorAll('.mapview .card').forEach((c) => c.classList.toggle('hl', +c.dataset.id === id));
+}
+function renderMap() {
+  const rows = ranked();
+  const OUT = new Set(['passed', 'unavailable']);
+  const live = rows.filter((r) => !r.fails.length && !OUT.has(r.l.stage));
+  const placed = live.filter((r) => r.l.lat != null);
+  const waiting = live.filter((r) => r.l.lat == null && r.l.geo_q == null && r.l.address).length;
+  const noPin = live.filter((r) => r.l.lat == null && r.l.geo_q != null);
+  const list = h('div', { class: 'list' }, live.map((r, i) => {
+    const el = card(r.l, { rank: i + 1, info: r });
+    el.addEventListener('mouseenter', () => { if (r.l.lat != null) selectPin(r.l.id); });
+    return el;
+  }));
+  setTimeout(() => drawPins(placed), 0);
+  geocodeMissing();
+  return h('div', {},
+    h('p', { class: 'muted small', style: 'margin-top:0' },
+      placed.length ? `${placed.length} of ${live.length} places on the map. Tap a pin to find its card. ` : '',
+      waiting ? `Finding ${waiting} address${waiting > 1 ? 'es' : ''}… ` : '',
+      noPin.length ? `Not on the map (no full address): ${noPin.map((r) => r.l.title || 'untitled').join(', ')}.` : ''),
+    h('div', { class: 'mapview' }, h('div', { class: 'map-list' }, list), h('div', { class: 'map-side' }, mapEl)));
+}
+async function drawPins(placed) {
+  if (!mapEl.isConnected) return;
+  const L = await loadLeaflet().catch(() => null);
+  if (!L) { mapEl.replaceChildren(h('div', { class: 'hint' }, 'The map couldn’t load. Check your connection.')); return; }
+  if (!mapState.map) {
+    mapState.map = L.map(mapEl, { scrollWheelZoom: true }).setView([40.7128, -73.95], 11);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(mapState.map);
+  }
+  mapState.map.invalidateSize();
+  const want = new Set(placed.map((r) => r.l.id));
+  for (const [id, m] of [...mapState.pins]) if (!want.has(id)) { mapState.map.removeLayer(m); mapState.pins.delete(id); }
+  placed.forEach((r, i) => {
+    const l = r.l;
+    const html = `<span>${l.price ? shortPrice(l.price) : '#' + (i + 1)}</span>`;
+    const icon = L.divIcon({ className: 'price-pin' + (r.match ? ' match' : ''), html, iconSize: null });
+    let m = mapState.pins.get(l.id);
+    if (!m) {
+      m = L.marker([l.lat, l.lng], { icon, title: l.title || l.address || '' }).addTo(mapState.map);
+      m.on('click', () => {
+        selectPin(l.id);
+        document.querySelector(`.mapview .card[data-id="${l.id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+      mapState.pins.set(l.id, m);
+    } else { m.setLatLng([l.lat, l.lng]); m.setIcon(icon); }
+  });
+  // Fit to the pins when the set of places changes, not on every refresh.
+  const key = placed.map((r) => `${r.l.id}:${r.l.lat}`).sort().join(',');
+  if (key && key !== mapState.fitted) {
+    mapState.fitted = key;
+    const pts = placed.map((r) => [r.l.lat, r.l.lng]);
+    if (pts.length === 1) mapState.map.setView(pts[0], 15); else mapState.map.fitBounds(pts, { padding: [40, 40], maxZoom: 15 });
+  }
+  if (mapState.selected) selectPin(mapState.selected, { pan: true });
 }
 
 // ---------- search (address, unit, notes, comments… across every tab) ----------
@@ -563,6 +654,7 @@ function renderTab() {
       h('p', { style: 'margin-bottom:0' }, 'Invite your roommates or partner with ', h('b', {}, '🔗 Invite'), '. Everyone votes and drags their own order; set 🎯 Criteria to score places automatically.'));
   }
   if (state.tab === 'pipeline') return renderPipeline();
+  if (state.tab === 'map') return renderMap();
   if (state.tab === 'mine') {
     const { ranked, unranked } = myOrder();
     const byId = new Map(approved().map((l) => [l.id, l]));
@@ -1723,6 +1815,10 @@ function openDetail(id, { edit = false } = {}) {
       ['Application fee', l.app_fee != null ? fmtMoney(l.app_fee) : null],
       ['Income needed', l.price ? `${fmtMoney(l.price * (l.income_x || INCOME_X_DEFAULT))}/yr (${l.income_x || INCOME_X_DEFAULT}× rent${l.income_x ? '' : ', typical'})` : null],
       ['Max people', peopleText(l.max_occupants)],
+      ['Location', l.address ? h('span', {},
+        l.lat != null ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); closeModal(); showOnMap(l.id); } }, '🗺 Show on our map') : null,
+        l.lat != null ? '  ·  ' : null,
+        h('a', { href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(l.address)}`, target: '_blank', rel: 'noopener noreferrer' }, 'Google Maps ↗')) : null],
       ['Nearest subway', l.transit ? `🚇 ${l.transit}${l.transit_min ? ` · ${l.transit_min} min walk` : ''}` : null],
       ...boardFields().map((f) => [f.label, f.type === 'link' && safeUrl(l.extra?.[f.id]) ? h('a', { href: l.extra[f.id], target: '_blank', rel: 'noopener noreferrer' }, 'Open ↗') : (fmtExtra(f, l.extra?.[f.id]) || h('span', { class: 'muted' }, '—'))]),
       ...l.custom.map((c) => [c.key || 'Note', c.value]),

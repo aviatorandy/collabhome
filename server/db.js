@@ -147,6 +147,10 @@ const SCHEMA = `
   -- v10: nearest subway stop and walk minutes
   ALTER TABLE listings ADD COLUMN IF NOT EXISTS transit TEXT;
   ALTER TABLE listings ADD COLUMN IF NOT EXISTS transit_min INTEGER;
+  -- v11: map pin. geo_q is the address text that was looked up (NULL = not yet).
+  ALTER TABLE listings ADD COLUMN IF NOT EXISTS lat DOUBLE PRECISION;
+  ALTER TABLE listings ADD COLUMN IF NOT EXISTS lng DOUBLE PRECISION;
+  ALTER TABLE listings ADD COLUMN IF NOT EXISTS geo_q TEXT;
 `;
 
 // Application documents each person can tick off.
@@ -432,12 +436,15 @@ export class Store {
       if (data.status === 'approved') add('approved_by = COALESCE(approved_by, ?)', user);
     }
     if (!sets.length) return this.getListing(id);
+    // A new address needs a new map pin.
+    if (data.address !== undefined || data.neighborhood !== undefined) sets.push('geo_q = NULL', 'lat = NULL', 'lng = NULL');
     sets.push('updated_at = now()');
     vals.push(id);
     const row = await this.one(`UPDATE listings SET ${sets.join(', ')} WHERE id = $${vals.length} RETURNING *`, vals);
     if (data.image && row?.image) await this.addPhotoUrls(row.id, user, [row.image]);
     return row;
   }
+  setGeo(id, q, pos) { return this.q('UPDATE listings SET geo_q = $2, lat = $3, lng = $4 WHERE id = $1', [id, q, pos?.lat ?? null, pos?.lng ?? null]); }
   deleteListing(id) { return this.q('DELETE FROM listings WHERE id = $1', [id]); }
 
   // value: 1 = thumbs up, 0 = meh, -1 = thumbs down, null = clear
