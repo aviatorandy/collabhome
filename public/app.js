@@ -924,13 +924,20 @@ function card(l, { rank, info, draggable, isNew, pending: isPending }) {
 // "💬 3": hover to read the latest comments without opening the place.
 function commentPeek(l) {
   const n = l.comments.length;
-  if (!n) return h('span', { class: 'cmt-peek' }, '💬 0');
+  const jump = (e) => { e.stopPropagation(); openComments(l.id); };
+  if (!n) return h('span', { class: 'cmt-peek', title: 'Add a note', onclick: jump }, '💬 0');
   const last = l.comments.slice(-3);
-  return h('span', { class: 'cmt-peek has', tabindex: '0' }, `💬 ${n}`,
+  return h('span', { class: 'cmt-peek has', tabindex: '0', onclick: jump }, `💬 ${n}`,
     h('div', { class: 'cmt-pop', onclick: (e) => e.stopPropagation() },
       n > 3 ? h('div', { class: 'small muted' }, `Latest 3 of ${n}`) : null,
       last.map((c) => h('div', { class: 'cmt-line' }, h('b', {}, c.user), ' ', c.body.length > 140 ? c.body.slice(0, 140) + '…' : c.body, h('span', { class: 'when' }, ` · ${timeAgo(c.created_at)}`))),
-      h('a', { href: '#', class: 'small', onclick: (e) => { e.preventDefault(); e.stopPropagation(); openDetail(l.id); } }, 'Open to reply')));
+      h('a', { href: '#', class: 'small', onclick: (e) => { e.preventDefault(); e.stopPropagation(); openComments(l.id); } }, 'Open to reply')));
+}
+
+// Open a place scrolled to its comments.
+function openComments(id) {
+  openDetail(id);
+  setTimeout(() => document.querySelector('.comments-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
 }
 
 async function saveMyOrder(order) {
@@ -1814,7 +1821,7 @@ function commentSection(l) {
     input.blur();
   };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) post(); });
-  return h('div', { class: 'section' },
+  return h('div', { class: 'section comments-section' },
     h('h4', {}, `Notes & comments (${l.comments.length})`),
     l.comments.map((c) => h('div', { class: 'comment' },
       h('span', { class: 'who' }, c.user), h('span', { class: 'when' }, timeAgo(c.created_at)),

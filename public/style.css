@@ -452,3 +452,5 @@ main { max-width: 980px; margin: 0 auto; padding: 8px 18px 60px; }
 .cmt-line .when { color: var(--muted, #888); font-size: 12px; }
 @media (hover: none) { .cmt-pop { display: none !important; } }
 .card:has(.cmt-peek:hover), .card:has(.cmt-peek:focus-within) { position: relative; z-index: 20; }
+.cmt-peek { cursor: pointer; }
+@media (hover: none) { .cmt-peek { padding: 8px 10px; margin: -8px -10px; } }
