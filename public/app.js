@@ -505,6 +505,22 @@ function render() {
   }
 }
 
+// A live Google map of one place, inside its detail view. Kept per address so
+// the board's refreshes don't reload it while someone is panning around.
+const placeMaps = new Map();
+function placeMap(l) {
+  if (!l.address) return null;
+  const street = l.address.replace(/\s*(#|\b(apt|unit|suite)\b\.?)\s*[\w-]+\s*$/i, '').replace(/\s*(#|\b(apt|unit|suite)\b\.?)\s*[\w-]+\s*,/i, ',');
+  const q = /,/.test(street) ? street : `${street}, ${l.neighborhood || 'New York, NY'}`;
+  const key = `${l.id}|${q}`;
+  if (!placeMaps.has(key)) {
+    placeMaps.set(key, h('div', { class: 'place-map' },
+      h('iframe', { src: `https://www.google.com/maps?q=${encodeURIComponent(q)}&z=15&output=embed`, loading: 'lazy', referrerpolicy: 'no-referrer-when-downgrade', title: `Map of ${l.address}`, allowfullscreen: '' }),
+      h('a', { class: 'small', href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`, target: '_blank', rel: 'noopener noreferrer' }, 'Open in Google Maps ↗')));
+  }
+  return placeMaps.get(key);
+}
+
 // ---------- map view: list on the left, price pins on the right ----------
 // The map element and Leaflet instance survive re-renders (the board refreshes
 // every few seconds), so zoom and position don't reset while you look around.
@@ -1850,10 +1866,7 @@ function openDetail(id, { edit = false } = {}) {
       ['Application fee', l.app_fee != null ? fmtMoney(l.app_fee) : null],
       ['Income needed', l.price ? `${fmtMoney(l.price * (l.income_x || INCOME_X_DEFAULT))}/yr (${l.income_x || INCOME_X_DEFAULT}× rent${l.income_x ? '' : ', typical'})` : null],
       ['Max people', peopleText(l.max_occupants)],
-      ['Location', l.address ? h('span', {},
-        l.lat != null ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); closeModal(); showOnMap(l.id); } }, '🗺 Show on our map') : null,
-        l.lat != null ? '  ·  ' : null,
-        h('a', { href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(l.address)}`, target: '_blank', rel: 'noopener noreferrer' }, 'Google Maps ↗')) : null],
+      ['Location', l.lat != null ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); closeModal(); showOnMap(l.id); } }, '🗺 See it next to our other places') : null],
       ['Nearest subway', l.transit ? `🚇 ${l.transit}${l.transit_min ? ` · ${l.transit_min} min walk` : ''}` : null],
       ...boardFields().map((f) => [f.label, f.type === 'link' && safeUrl(l.extra?.[f.id]) ? h('a', { href: l.extra[f.id], target: '_blank', rel: 'noopener noreferrer' }, 'Open ↗') : (fmtExtra(f, l.extra?.[f.id]) || h('span', { class: 'muted' }, '—'))]),
       ...l.custom.map((c) => [c.key || 'Note', c.value]),
@@ -1886,6 +1899,7 @@ function openDetail(id, { edit = false } = {}) {
         : null,
       photoSection(l),
       where ? h('p', { class: 'where' }, where) : null,
+      placeMap(l),
       h('div', { class: 'boxed' }, facts.length ? h('h4', {}, 'Details') : null,
         facts.length ? h('dl', { class: 'facts-table' }, facts.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])) : null,
         h('h4', { style: facts.length ? 'margin-top:14px' : '' }, 'Amenities ', h('span', { class: 'muted small', style: 'text-transform:none;letter-spacing:0;font-weight:500' }, 'tap to set, saves for everyone')),
