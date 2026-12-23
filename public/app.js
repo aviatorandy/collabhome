@@ -212,7 +212,12 @@ const state = { boardId: null, board: null, listings: [], rankings: {}, members:
 function route() {
   const m = location.pathname.match(/^\/b\/([a-z0-9]+)/);
   if (m) loadBoard(m[1]);
-  else if (location.pathname === '/login') renderLogin();
+  else if (location.pathname === '/save') {
+    // From the general 1-click button: send the page to the board opened last.
+    const last = JSON.parse(localStorage.getItem('ch:boards') || '[]')[0] || (account?.boards || [])[0];
+    if (last) { history.replaceState({}, '', `/b/${last.id}${location.hash}`); loadBoard(last.id); }
+    else { history.replaceState({}, '', '/'); renderHome(); toast('Start a board first, then save listings to it.'); }
+  } else if (location.pathname === '/login') renderLogin();
   else if (location.pathname === '/feedback') renderFeedbackPage();
   else renderHome();
 }
@@ -265,6 +270,10 @@ function renderHome() {
         ['💘', 'Find your matches', 'Set your must-haves once. Every place gets ranked against them.'],
         ['🔑', 'Get the keys', 'Track tours, applications and decisions together.']]
         .map(([i, t, d]) => h('div', {}, h('div', { class: 'explain-i' }, i), h('b', {}, t), h('p', { class: 'muted small' }, d)))),
+    h('div', { class: 'home-save' },
+      h('div', {}, h('b', {}, '🔖 Save any apartment in 1 click'),
+        h('p', { class: 'muted small' }, 'Add the AptPilot button to your browser (or Share menu on iPhone). On any listing, tap it and the place lands on your board, filled in.')),
+      h('button', { class: 'pill', onclick: () => showBookmarklet({ general: true }) }, 'Set it up →')),
     h('p', { class: 'muted small foot' }, '📱 On iPhone: Share → Add to Home Screen to use AptPilot like an app.'),
   ));
   if (recent.length) loadHomeBoards(recent, boardsBox);
@@ -1282,7 +1291,9 @@ function shareBoard() {
 function captureJs(finish) {
   return `(()=>{const m={};document.querySelectorAll('meta[property],meta[name],meta[itemprop]').forEach(e=>{const k=(e.getAttribute('property')||e.getAttribute('name')||e.getAttribute('itemprop')||'').toLowerCase();if(/^(og:|twitter:|description$|price)/.test(k)&&!(k in m))m[k]=(e.content||'').slice(0,2000)});const j=[...document.querySelectorAll('script[type="application/ld+json"]')].map(s=>s.textContent.slice(0,30000)).slice(0,8);const im=[...new Set([...document.images].filter(i=>i.naturalWidth>=500&&i.naturalHeight>=300).map(i=>i.currentSrc||i.src).filter(s=>/^https?:/.test(s)))].slice(0,2);const d={url:location.href,title:document.title,meta:m,jsonld:j,images:im,text:(document.querySelector('main')||document.body).innerText.slice(0,20000)};const b=btoa(unescape(encodeURIComponent(JSON.stringify(d))));${finish}})()`;
 }
-const boardTarget = () => `${location.origin}/b/${state.boardId}`;
+let saveGeneral = false; // true when opened from the home page
+const boardTarget = () => (!saveGeneral && state.board ? `${location.origin}/b/${state.boardId}` : `${location.origin}/save`);
+const saveTo = () => (!saveGeneral && state.board ? `“${state.board.name}”` : 'the board you opened last');
 function bookmarkletCode() {
   return 'javascript:' + encodeURIComponent(captureJs(`window.open(${JSON.stringify(boardTarget())}+'#import='+b,'_blank')`));
 }
@@ -1303,7 +1314,7 @@ function iphoneSteps() {
     h('h3', { class: 'section-title' }, '📱 iPhone: Share → Save to AptPilot'),
     h('p', { class: 'muted small', style: 'margin-top:0' }, 'One person sets it up once (about 2 minutes), then sends the group the link. After that, saving is 2 taps from Safari.'),
     h('ol', { class: 'steps' },
-      li(copy, h('span', { class: 'muted small' }, ` It saves to “${state.board.name}”.`)),
+      li(copy, h('span', { class: 'muted small' }, ` It saves to ${saveTo()}.`)),
       li('Open the ', h('b', {}, 'Shortcuts'), ' app → ', h('b', {}, '+'), '. Name it ', h('b', {}, 'Save to AptPilot'), '.'),
       li('Add the action ', h('b', {}, 'Run JavaScript on Web Page'), '. Delete the sample code and paste the script.'),
       li('Add the action ', h('b', {}, 'Open URLs'), '. It uses the JavaScript Result on its own.'),
@@ -1314,7 +1325,8 @@ function iphoneSteps() {
 }
 
 const isIphone = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-function showBookmarklet() {
+function showBookmarklet(opts) {
+  saveGeneral = opts?.general === true;
   const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   const iphone = isIphone();
   if (iphone) {
@@ -1337,7 +1349,7 @@ function showBookmarklet() {
     h('div', { class: 'bm-grab' },
       h('a', { class: 'bookmarklet', href: bookmarkletCode(), onclick: (e) => { e.preventDefault(); toast('Drag it to your bookmarks bar instead of clicking'); } }, '＋ AptPilot'),
       h('span', { class: 'muted small' }, '← drag this. No bookmarks bar? Press ', h('kbd', {}, mac ? '⌘ ⇧ B' : 'Ctrl ⇧ B'))),
-    h('p', { class: 'muted small' }, `Saves to “${state.board.name}”. Make one button per board.`),
+    h('p', { class: 'muted small' }, !saveGeneral && state.board ? `Saves to ${saveTo()}. Make one button per board.` : 'Saves to the board you opened last on this browser.'),
     h('details', { class: 'iphone-fold' }, h('summary', {}, '📱 On iPhone? Set up Share → Save to AptPilot'), iphoneSteps()),
     h('div', { class: 'row', style: 'justify-content:flex-end' }, h('button', { onclick: closeModal }, 'Done')),
   ]);

@@ -5,11 +5,11 @@ import { fetchPage, FetchError } from './fetcher.js';
 import { MAX_PHOTOS, ROLES } from './db.js';
 import { findDupes } from '../public/dedupe.js';
 import { geocode as geocodeAddress, geoQuery } from './geo.js';
-import { sendLoginEmail, mailConfigured } from './mail.js';
+import { sendLoginEmail, mailConfigured, sendFeedbackAlert } from './mail.js';
 
 // `getStore` returns a Promise<Store>; created lazily so a serverless cold
 // start only connects when a request needs the database.
-export function createApp({ getStore, fetcher = fetchPage, geocoder = geocodeAddress }) {
+export function createApp({ getStore, fetcher = fetchPage, geocoder = geocodeAddress, feedbackAlert = sendFeedbackAlert }) {
   const app = express();
   app.use(express.json({ limit: '2mb' }));
   const MAX_PHOTO = 4 * 1024 * 1024; // Vercel caps request bodies at 4.5 MB; the browser shrinks photos first.
@@ -178,6 +178,11 @@ export function createApp({ getStore, fetcher = fetchPage, geocoder = geocodeAdd
     const text = String(req.body?.text || '').trim();
     if (!text) return res.status(400).json({ error: 'Write something first' });
     await req.store.addFeedback({ boardId: req.body?.boardId, user: userOf(req), page: req.body?.page, text });
+    // Email the owner so feedback doesn't sit unseen. Never fail the post over it.
+    try {
+      const key = process.env.FEEDBACK_KEY;
+      await feedbackAlert({ text: text.slice(0, 4000), user: userOf(req), page: req.body?.page, viewLink: key ? `${baseUrl(req)}/feedback#key=${key}` : null });
+    } catch (e) { console.error('feedback alert failed', e.message); }
     res.status(201).json({ ok: true });
   });
   app.get('/api/feedback', async (req, res) => {

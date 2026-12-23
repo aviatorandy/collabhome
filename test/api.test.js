@@ -170,3 +170,24 @@ test('map pins: geocode endpoint fills lat/lng once, and an address change clear
   await call('POST', `/api/boards/${board.id}/geocode`);
   assert.equal(asked.length, 2);
 });
+
+test('feedback is saved and emailed to the owner, and a mail failure does not lose it', async (t) => {
+  const store = openDb('memory');
+  const sent = [];
+  let fail = false;
+  const app = createApp({ getStore: () => store, feedbackAlert: async (m) => { if (fail) throw new Error('smtp down'); sent.push(m); } });
+  const server = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const post = (text) => fetch(base + '/api/feedback', { method: 'POST', headers: { 'content-type': 'application/json', 'x-user': 'Sam' }, body: JSON.stringify({ user: 'Sam', text, page: '/b/x' }) });
+  assert.equal((await post('The map is great')).status, 201);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].text, 'The map is great');
+  assert.equal(sent[0].user, 'Sam');
+  fail = true;
+  assert.equal((await post('Second note')).status, 201);
+  process.env.FEEDBACK_KEY = 'k1';
+  const all = await (await fetch(base + '/api/feedback?key=k1')).json();
+  delete process.env.FEEDBACK_KEY;
+  assert.equal(all.length, 2);
+});
