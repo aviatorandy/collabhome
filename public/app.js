@@ -187,7 +187,7 @@ function accountButton() {
       h('h2', {}, account.name || 'Your account'), h('p', { class: 'muted small' }, `Signed in as ${account.email}`),
       h('div', { class: 'row', style: 'margin-top:14px;justify-content:space-between' },
         h('button', { onclick: () => { closeModal(); askName(); } }, 'Change name'),
-        h('button', { onclick: () => { closeModal(); signOut(); } }, 'Sign out'))]) }, `👤 ${account.name || 'Account'}`)
+        h('button', { onclick: () => { closeModal(); signOut(); } }, 'Sign out'))]) }, account.name || 'Account')
     : signInReady ? h('button', { class: 'pill', onclick: () => showSignIn() }, 'Sign in') : null;
 }
 async function renderLogin() {
@@ -235,7 +235,7 @@ function homeSaveBox() {
     h('div', { class: 'hs-actions' },
       iphone ? null : h('a', { class: 'bookmarklet', href: code, title: 'Drag me to your bookmarks bar', onclick: (e) => { e.preventDefault(); showBookmarklet({ general: true }); } }, '＋ AptPilot'),
       iphone ? null : h('span', { class: 'muted small' }, '← drag to your bookmarks bar'),
-      h('button', { class: iphone ? 'primary pill' : 'pill small', onclick: () => showBookmarklet({ general: true }) }, iphone ? '📱 Add to my Share menu →' : 'How it works')));
+      h('button', { class: iphone ? 'pill' : 'pill small', onclick: () => showBookmarklet({ general: true }) }, iphone ? 'Add to my Share menu →' : 'How it works')));
 }
 
 function renderHome() {
@@ -276,9 +276,9 @@ function renderHome() {
         homeSaveBox(),
         boardsBox),
       h('div', { class: 'hero-art', 'aria-hidden': 'true' },
-        mini('/demo/1.svg', '418 Bergen St', '$3,150 · 1 bd · Park Slope', '🗓 Tour Sat 11 AM', '#2563eb'),
-        mini('/demo/2.svg', '77 Clinton Ave', '$2,890 · 1 bd · Clinton Hill', '👀 Toured', '#7c3aed'),
-        mini('/demo/4.svg', '55 Wythe Ave', '$3,600 · 1 bd · Williamsburg', '📝 Applied', '#4338ca'),
+        mini('/demo/1.svg', '418 Bergen St', '$3,150 · 1 bd · Park Slope', '🗓 Tour Sat 11 AM', '#0d0d0f'),
+        mini('/demo/2.svg', '77 Clinton Ave', '$2,890 · 1 bd · Clinton Hill', '👀 Toured', '#0d0d0f'),
+        mini('/demo/4.svg', '55 Wythe Ave', '$3,600 · 1 bd · Williamsburg', '📝 Applied', '#0d0d0f'),
         h('div', { class: 'bubble b1' }, h('span', { class: 'avatar' }, 'J'), 'laundry in the unit!! 😍'),
         h('div', { class: 'bubble b2 me' }, 'booking a tour for sat', h('span', { class: 'avatar me' }, 'S')))),
     h('section', { class: 'explain' },
@@ -566,7 +566,7 @@ function placeMap(l) {
   const toggle = h('button', { class: 'small ghost' });
   const show = (on) => {
     localStorage.setItem('ch:placeMap', on ? '1' : '0');
-    toggle.textContent = on ? 'Hide map' : '🗺 Show map';
+    toggle.textContent = on ? 'Hide map' : 'Show map';
     if (on && !frame.firstChild) frame.append(h('iframe', { src: `https://www.google.com/maps?q=${encodeURIComponent(q)}&z=15&output=embed`, loading: 'lazy', referrerpolicy: 'no-referrer-when-downgrade', title: `Map of ${l.address}`, allowfullscreen: '' }));
     frame.hidden = !on;
   };
@@ -761,8 +761,8 @@ function renderTab() {
     h('div', { class: 'row wrap', style: 'margin-bottom:10px' },
       h('span', { class: 'small muted' }, 'Sort by'), sel,
       h('span', { class: 'spacer' }),
-      h('button', { class: 'small', title: 'Drag places into your own order. It feeds the group opinion.', onclick: () => { state.tab = 'mine'; render(); } }, '✋ My order'),
-      h('button', { class: 'small', onclick: showCriteria }, active ? `🎯 ${active} criteria set` : '🎯 Set criteria')),
+      h('button', { class: 'small', title: 'Drag places into your own order. It feeds the group opinion.', onclick: () => { state.tab = 'mine'; render(); } }, 'My order'),
+      h('button', { class: 'small', onclick: showCriteria }, active ? `${active} criteria set` : 'Set criteria')),
     state.sort === 'best' ? h('p', { class: 'muted small', style: 'margin-top:0' },
       matches ? `${matches} Match${matches > 1 ? 'es' : ''} (everyone gave a 👍) on top. ` : 'When everyone gives a place a 👍 it becomes a Match and jumps to the top. ',
       active ? 'Then half criteria fit, half group opinion. Places that fail a must-have move to Ruled out.' : 'Set criteria (price, size, dogs…) to score places automatically.') : null,
@@ -871,10 +871,10 @@ const toLocalInput = (iso) => { if (!iso) return ''; const d = new Date(iso); re
 // Each stage has its own color, icon and stamp text.
 const STAGE_LOOK = {
   interested: ['📌', 'Saved', '#8a8a94'],
-  tour_requested: ['✉️', 'Tour requested', '#c2620f'],
-  tour_scheduled: ['🗓', 'Tour booked', '#2563eb'],
-  toured: ['👀', 'Toured', '#7c3aed'],
-  applied: ['📝', 'Applied', '#4338ca'],
+  tour_requested: ['✉️', 'Tour requested', '#0d0d0f'],
+  tour_scheduled: ['🗓', 'Tour booked', '#0d0d0f'],
+  toured: ['👀', 'Toured', '#0d0d0f'],
+  applied: ['📝', 'Applied', '#0d0d0f'],
   approved: ['✅', 'Approved', '#15803d'],
   signed: ['🔑', 'Signed', '#db2777'],
   passed: ['✋', 'Ruled out', '#dc2626'],
@@ -1701,11 +1701,11 @@ function showAdd(prefill = '') {
     h('h2', {}, 'Add a place'),
     wrap,
     h('div', { class: 'pdf-row' },
-      h('button', { type: 'button', class: 'small', onclick: () => pdfInput.click() }, '📄 Import a PDF'),
+      h('button', { type: 'button', class: 'small', onclick: () => pdfInput.click() }, 'Import a PDF'),
       h('span', { class: 'muted small' }, 'On the listing, use Print → Save as PDF, then pick or drop it here (photos too).'), pdfInput),
     status,
     h('div', { class: 'row', style: 'margin-top:12px' },
-      h('a', { href: '#', class: 'small', onclick: (e) => { e.preventDefault(); showBookmarklet(); } }, isIphone() ? '📱 Save from Safari in 2 taps' : '🔖 Get the 1-click save button'),
+      h('a', { href: '#', class: 'small', onclick: (e) => { e.preventDefault(); showBookmarklet(); } }, isIphone() ? 'Save from Safari in 2 taps' : 'Get the 1-click save button'),
       h('span', { class: 'spacer' }), go),
   ]);
   drawThumbs();
@@ -1875,7 +1875,7 @@ function openReview(id) {
   const l = state.listings.find((x) => x.id === id);
   if (!l) return;
   const form = listingForm(l, { highlight: l.autofilled, save: (d) => api('PATCH', `/api/listings/${id}`, d), reopen: () => openReview(id) });
-  const approve = h('button', { class: 'primary' }, '✓ Approve & add to board');
+  const approve = h('button', { class: 'primary' }, 'Approve & add to board');
   approve.onclick = async () => {
     approve.disabled = true;
     await api('PATCH', `/api/listings/${id}`, { ...form.read(), status: 'approved' });
@@ -1942,7 +1942,7 @@ function openDetail(id, { edit = false } = {}) {
       ['Application fee', l.app_fee != null ? fmtMoney(l.app_fee) : null],
       ['Income needed', l.price ? `${fmtMoney(l.price * (l.income_x || INCOME_X_DEFAULT))}/yr (${l.income_x || INCOME_X_DEFAULT}× rent${l.income_x ? '' : ', typical'})` : null],
       ['Max people', peopleText(l.max_occupants)],
-      ['Location', l.lat != null ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); closeModal(); showOnMap(l.id); } }, '🗺 See it next to our other places') : null],
+      ['Location', l.lat != null ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); closeModal(); showOnMap(l.id); } }, 'See it next to our other places') : null],
       ['Nearest subway', l.transit ? `🚇 ${l.transit}${l.transit_min ? ` · ${l.transit_min} min walk` : ''}` : null],
       ...boardFields().map((f) => [f.label, f.type === 'link' && safeUrl(l.extra?.[f.id]) ? h('a', { href: l.extra[f.id], target: '_blank', rel: 'noopener noreferrer' }, 'Open ↗') : (fmtExtra(f, l.extra?.[f.id]) || h('span', { class: 'muted' }, '—'))]),
       ...l.custom.map((c) => [c.key || 'Note', c.value]),
@@ -1966,12 +1966,12 @@ function openDetail(id, { edit = false } = {}) {
       l.status === 'approved' ? statusSection(l) : null,
       l.stage === 'passed'
         ? h('div', { class: 'note warn-note' }, `✋ Ruled out: ${l.out_reason || 'we passed'}`,
-          h('button', { class: 'small', onclick: () => api('PATCH', `/api/listings/${l.id}`, { stage: 'interested', out_reason: null }).then(() => toast('Back in the ranking')) }, '↺ Put back in'))
+          h('button', { class: 'small', onclick: () => api('PATCH', `/api/listings/${l.id}`, { stage: 'interested', out_reason: null }).then(() => toast('Back in the ranking')) }, 'Put back in'))
         : null,
       ruleOutBox,
       l.status === 'approved' && l.stage !== 'unavailable' && looksUnavailable(l.description)
         ? h('div', { class: 'note warn-note' }, 'The listing says it’s not available. ',
-          h('button', { class: 'small', onclick: () => api('PATCH', `/api/listings/${l.id}`, { stage: 'unavailable' }).then(() => toast('Moved to Ruled out: no units available')) }, '🚫 Mark no units available'))
+          h('button', { class: 'small', onclick: () => api('PATCH', `/api/listings/${l.id}`, { stage: 'unavailable' }).then(() => toast('Moved to Ruled out: no units available')) }, 'Mark no units available'))
         : null,
       photoSection(l),
       where ? h('p', { class: 'where' }, where) : null,
@@ -1986,15 +1986,15 @@ function openDetail(id, { edit = false } = {}) {
       reviewSection(l),
       commentSection(l),
       h('div', { class: 'action-bar' },
-        l.status === 'approved' && l.stage !== 'passed' ? h('button', { class: 'pill', title: 'Move to Ruled out with your own reason', onclick: () => { ruleOutBox.hidden = false; ruleOutBox.scrollIntoView({ block: 'center', behavior: 'smooth' }); why.focus(); } }, '✋ rule out') : null,
+        l.status === 'approved' && l.stage !== 'passed' ? h('button', { class: 'pill', title: 'Move to Ruled out with your own reason', onclick: () => { ruleOutBox.hidden = false; ruleOutBox.scrollIntoView({ block: 'center', behavior: 'smooth' }); why.focus(); } }, 'Rule out') : null,
         l.status === 'approved' ? (l.stage === 'unavailable'
-          ? h('button', { class: 'pill', onclick: () => api('PATCH', `/api/listings/${l.id}`, { stage: 'interested' }).then(() => toast('Back in the ranking')) }, '↺ available again')
-          : h('button', { class: 'pill', title: 'Move to Ruled out: no units available', onclick: () => api('PATCH', `/api/listings/${l.id}`, { stage: 'unavailable' }).then(() => toast('Moved to Ruled out: no units available')) }, '🚫 none available')) : null,
-        h('button', { class: 'pill', onclick: () => { editing = true; draw(l); } }, '✎ edit'),
+          ? h('button', { class: 'pill', onclick: () => api('PATCH', `/api/listings/${l.id}`, { stage: 'interested' }).then(() => toast('Back in the ranking')) }, 'Available again')
+          : h('button', { class: 'pill', title: 'Move to Ruled out: no units available', onclick: () => api('PATCH', `/api/listings/${l.id}`, { stage: 'unavailable' }).then(() => toast('Moved to Ruled out: no units available')) }, 'None available')) : null,
+        h('button', { class: 'pill', onclick: () => { editing = true; draw(l); } }, 'Edit'),
         l.status === 'archived'
-          ? h('button', { class: 'pill', onclick: () => api('PATCH', `/api/listings/${l.id}`, { status: 'approved' }).then(() => toast('Restored')) }, '↺ restore')
-          : h('button', { class: 'pill', onclick: () => api('PATCH', `/api/listings/${l.id}`, { status: 'archived' }).then(() => { closeModal(); toast('Archived'); }) }, '🗄 archive'),
-        h('button', { class: 'pill danger', onclick: async () => { if (confirm('Delete this place and all its comments and reviews?')) { await api('DELETE', `/api/listings/${l.id}`); closeModal(); toast('Deleted'); } } }, 'delete')));
+          ? h('button', { class: 'pill', onclick: () => api('PATCH', `/api/listings/${l.id}`, { status: 'approved' }).then(() => toast('Restored')) }, 'Restore')
+          : h('button', { class: 'pill', onclick: () => api('PATCH', `/api/listings/${l.id}`, { status: 'archived' }).then(() => { closeModal(); toast('Archived'); }) }, 'Archive'),
+        h('button', { class: 'pill danger', onclick: async () => { if (confirm('Delete this place and all its comments and reviews?')) { await api('DELETE', `/api/listings/${l.id}`); closeModal(); toast('Deleted'); } } }, 'Delete')));
   };
   draw(state.listings.find((x) => x.id === id));
   // Don't redraw under someone mid-typing; catch up when they leave the field.

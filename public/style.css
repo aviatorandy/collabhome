@@ -360,7 +360,7 @@ main { max-width: 980px; margin: 0 auto; padding: 8px 18px 60px; }
 .mini-img { position: relative; flex: none; width: 96px; height: 76px; border-radius: 12px; background-size: cover; background-position: center; }
 .mini-badge { position: absolute; left: 5px; bottom: 5px; color: #fff; font-size: 10px; font-weight: 700; padding: 3px 6px; border-radius: 99px; white-space: nowrap; }
 .bubble { position: absolute; display: flex; align-items: center; gap: 8px; background: #fff; border-radius: 20px; padding: 8px 14px 8px 8px; font-weight: 600; box-shadow: var(--shadow-lg); white-space: nowrap; }
-.bubble.me { background: #2b7cff; color: #fff; padding: 8px 8px 8px 14px; }
+.bubble.me { background: var(--ink); color: #fff; padding: 8px 8px 8px 14px; }
 .bubble .avatar { margin: 0; width: 28px; height: 28px; }
 .bubble.b1 { top: 112px; right: 0; }
 .bubble.b2 { top: 258px; right: 10px; }
@@ -497,3 +497,9 @@ main { max-width: 980px; margin: 0 auto; padding: 8px 18px 60px; }
 .menu-item:hover { background: #f2f2f5; }
 .menu-item .muted { font-weight: 400; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu-sep { height: 1px; background: #eee; margin: 4px 8px; }
+
+/* phones: smaller headline so the start box and save card are on the first screen */
+@media (max-width: 640px) {
+  .hero h1 { font-size: 34px; line-height: .95; margin-bottom: 12px; }
+  .hero .lede { font-size: 16px; }
+}
