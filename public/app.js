@@ -680,9 +680,15 @@ async function drawPins(placed) {
   if (!L) { mapEl.replaceChildren(h('div', { class: 'hint' }, 'The map couldn’t load. Check your connection.')); return; }
   if (!mapState.map) {
     mapState.map = L.map(mapEl, { scrollWheelZoom: true }).setView([40.7128, -73.95], 11);
-    // CARTO "Voyager": a clean, Google-like street map (free, no key).
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', { maxZoom: 19, subdomains: 'abcd',
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>' }).addTo(mapState.map);
+    // Esri World Street Map: clean, Google-like, no key. If its tiles fail, fall back to OpenStreetMap.
+    const esri = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19,
+      attribution: 'Tiles &copy; <a href="https://www.esri.com">Esri</a>, HERE, Garmin, &copy; OpenStreetMap contributors' }).addTo(mapState.map);
+    let failed = 0;
+    esri.on('tileerror', () => {
+      if (++failed !== 4) return;
+      mapState.map.removeLayer(esri);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(mapState.map);
+    });
     drawStations(L);
   }
   mapState.map.invalidateSize();
