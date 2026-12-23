@@ -207,7 +207,7 @@ async function renderLogin() {
 }
 
 // ---------- app state ----------
-const state = { boardId: null, board: null, listings: [], rankings: {}, members: [], tab: ['board', 'table'].includes(localStorage.getItem('ch:tab')) ? 'rank' : localStorage.getItem('ch:tab') || 'rank', sort: 'best', openId: null, version: null };
+const state = { boardId: null, board: null, listings: [], rankings: {}, members: [], tab: ['board', 'table'].includes(localStorage.getItem('ch:tab')) ? 'rank' : localStorage.getItem('ch:tab') || 'rank', sort: localStorage.getItem('ch:sort') || 'best', openId: null, version: null };
 
 function route() {
   const m = location.pathname.match(/^\/b\/([a-z0-9]+)/);
@@ -451,8 +451,14 @@ function ranked() {
   return rankListings(approved(), { criteria: state.board.criteria || {}, members: state.members, rankings: state.rankings });
 }
 
+// For "Furthest along": later pipeline stage first; within a stage the group's
+// thumbs decide: mostly 👍, then no votes yet, then even/😐, then mostly 👎.
+const stageRank = (l) => Math.max(0, PIPE.findIndex(([k]) => k === (l.stage || 'interested')));
+const netVotes = (l) => l.votes.reduce((n, v) => n + Math.sign(v.value), 0);
+const voteRank = (l) => (!l.votes.length ? 1 : netVotes(l) > 0 ? 0 : netVotes(l) < 0 ? 3 : 2);
 const SORTS = {
   best: ['Best match', null],
+  progress: ['Furthest along, then 👍', (a, b) => stageRank(b.l) - stageRank(a.l) || voteRank(a.l) - voteRank(b.l) || netVotes(b.l) - netVotes(a.l)],
   fit: ['Criteria fit', (a, b) => (a.fails.length > 0) - (b.fails.length > 0) || (b.fit ?? -1) - (a.fit ?? -1)],
   votes: ['Group drag ranking', (a, b) => (a.avgPos ?? 1e9) - (b.avgPos ?? 1e9) || b.opinion - a.opinion],
   price: ['Price, low to high', (a, b) => (a.l.price ?? 1e12) - (b.l.price ?? 1e12)],
@@ -695,10 +701,11 @@ function renderTab() {
       list);
   }
   const rows = ranked();
+  if (!SORTS[state.sort]) state.sort = 'best';
   const cmp = SORTS[state.sort]?.[1];
   if (cmp) rows.sort((a, b) => cmp(a, b) || a.l.id - b.l.id);
   const active = Object.values(state.board.criteria || {}).filter((c) => c.weight || c.must).length;
-  const sel = h('select', { style: 'width:auto', onchange: (e) => { state.sort = e.target.value; render(); } },
+  const sel = h('select', { style: 'width:auto', onchange: (e) => { state.sort = e.target.value; localStorage.setItem('ch:sort', state.sort); render(); } },
     Object.entries(SORTS).map(([k, [label]]) => h('option', { value: k, selected: state.sort === k }, label)));
   const OUT_REASON = { passed: 'We passed', unavailable: 'No units available' };
   const isOut = (r) => r.fails.length > 0 || !!OUT_REASON[r.l.stage];
