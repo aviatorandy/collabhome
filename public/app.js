@@ -635,13 +635,55 @@ function renderMap() {
       noPin.length ? `Not on the map (no full address): ${noPin.map((r) => r.l.title || 'untitled').join(', ')}.` : ''),
     h('div', { class: 'mapview' }, h('div', { class: 'map-list' }, list), h('div', { class: 'map-side' }, mapEl)));
 }
+// ---------- subway stations (MTA list, bundled) ----------
+const ROUTE_COLOR = { 1: '#EE352E', 2: '#EE352E', 3: '#EE352E', 4: '#00933C', 5: '#00933C', 6: '#00933C', 7: '#B933AD',
+  A: '#0039A6', C: '#0039A6', E: '#0039A6', B: '#FF6319', D: '#FF6319', F: '#FF6319', M: '#FF6319', G: '#6CBE45',
+  J: '#996633', Z: '#996633', L: '#A7A9AC', N: '#FCCC0A', Q: '#FCCC0A', R: '#FCCC0A', W: '#FCCC0A', S: '#808183', SIR: '#0039A6' };
+const bullets = (routes) => routes.split(' ').map((r) => `<i class="bullet${'NQRW'.includes(r) && r.length === 1 ? ' dark' : ''}" style="background:${ROUTE_COLOR[r] || '#808183'}">${r === 'SIR' ? 'SI' : r}</i>`).join('');
+let stationsP = null;
+const loadStations = () => (stationsP ||= fetch('/vendor/nyc-subway.json').then((r) => r.json()).catch(() => []));
+const metersBetween = (a, b) => {
+  const R = 6371000, rad = Math.PI / 180, dLat = (b[0] - a[0]) * rad, dLng = (b[1] - a[1]) * rad;
+  const x = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * rad) * Math.cos(b[0] * rad) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(x));
+};
+// Walking minutes: straight-line distance padded 30% for streets, at 80 m a minute.
+const walkMin = (m) => Math.max(1, Math.round((m * 1.3) / 80));
+function nearestStations(stations, lat, lng, n = 2) {
+  return stations.map(([name, sl, sg, routes]) => ({ name, routes, m: metersBetween([lat, lng], [sl, sg]) }))
+    .sort((a, b) => a.m - b.m).slice(0, n);
+}
+async function drawStations(L) {
+  const stations = await loadStations();
+  mapState.stations = stations;
+  const layer = L.layerGroup(stations.map(([name, lat, lng, routes]) =>
+    L.circleMarker([lat, lng], { radius: 6, color: '#fff', weight: 2, fillColor: ROUTE_COLOR[routes.split(' ')[0]] || '#808183', fillOpacity: 1 })
+      .bindTooltip(`<b>${name}</b><br>${bullets(routes)}`, { direction: 'top', className: 'station-tip' })));
+  // Stations appear once you zoom into a neighborhood, so the city view stays clean.
+  const sync = () => { if (mapState.map.getZoom() >= 13) layer.addTo(mapState.map); else layer.remove(); };
+  mapState.map.on('zoomend', sync); sync();
+}
+function pinPopup(l) {
+  const near = mapState.stations?.length ? nearestStations(mapState.stations, l.lat, l.lng) : [];
+  const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const el = document.createElement('div');
+  el.innerHTML = `<b>${esc(l.title || l.address || 'Untitled place')}</b>
+    <div class="muted">${[l.price ? fmtMoney(l.price) : null, bedsLabel(l.beds)].filter(Boolean).map(esc).join(' · ')}</div>
+    ${near.map((st) => `<div class="near">${bullets(st.routes)} <span>${esc(st.name)} · ${walkMin(st.m)} min walk</span></div>`).join('')}`;
+  el.append(h('button', { class: 'small primary', onclick: () => openDetail(l.id) }, 'Open'));
+  return el;
+}
+
 async function drawPins(placed) {
   if (!mapEl.isConnected) return;
   const L = await loadLeaflet().catch(() => null);
   if (!L) { mapEl.replaceChildren(h('div', { class: 'hint' }, 'The map couldn’t load. Check your connection.')); return; }
   if (!mapState.map) {
     mapState.map = L.map(mapEl, { scrollWheelZoom: true }).setView([40.7128, -73.95], 11);
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(mapState.map);
+    // CARTO "Voyager": a clean, Google-like street map (free, no key).
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', { maxZoom: 19, subdomains: 'abcd',
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>' }).addTo(mapState.map);
+    drawStations(L);
   }
   mapState.map.invalidateSize();
   const want = new Set(placed.map((r) => r.l.id));
@@ -653,6 +695,7 @@ async function drawPins(placed) {
     let m = mapState.pins.get(l.id);
     if (!m) {
       m = L.marker([l.lat, l.lng], { icon, title: l.title || l.address || '' }).addTo(mapState.map);
+      m.bindPopup(() => pinPopup(l), { closeButton: false, offset: [0, -30], className: 'pin-pop' });
       m.on('click', () => {
         selectPin(l.id);
         document.querySelector(`.mapview .card[data-id="${l.id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });

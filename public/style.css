@@ -503,3 +503,14 @@ main { max-width: 980px; margin: 0 auto; padding: 8px 18px 60px; }
   .hero h1 { font-size: 34px; line-height: .95; margin-bottom: 12px; }
   .hero .lede { font-size: 16px; }
 }
+/* subway on the map */
+.bullet { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; color: #fff; font: 700 11px/1 Helvetica, Arial, sans-serif; font-style: normal; margin-right: 2px; }
+.bullet.dark { color: #111; }
+.station-tip { border-radius: 10px; padding: 6px 8px; }
+.station-tip b { display: block; margin-bottom: 4px; }
+.pin-pop .leaflet-popup-content-wrapper { border-radius: 16px; }
+.pin-pop .leaflet-popup-content { margin: 12px 14px; min-width: 200px; font-family: Inter, system-ui, sans-serif; }
+.pin-pop .muted { color: var(--muted); margin: 2px 0 8px; }
+.pin-pop .near { display: flex; align-items: center; gap: 2px; margin: 4px 0; font-size: 12px; }
+.pin-pop .near span { margin-left: 4px; }
+.pin-pop button { margin-top: 8px; }
