@@ -508,17 +508,29 @@ function render() {
 // A live Google map of one place, inside its detail view. Kept per address so
 // the board's refreshes don't reload it while someone is panning around.
 const placeMaps = new Map();
+// Hidden until someone taps "Show map"; that choice is remembered on this device.
 function placeMap(l) {
   if (!l.address) return null;
   const street = l.address.replace(/\s*(#|\b(apt|unit|suite)\b\.?)\s*[\w-]+\s*$/i, '').replace(/\s*(#|\b(apt|unit|suite)\b\.?)\s*[\w-]+\s*,/i, ',');
   const q = /,/.test(street) ? street : `${street}, ${l.neighborhood || 'New York, NY'}`;
   const key = `${l.id}|${q}`;
-  if (!placeMaps.has(key)) {
-    placeMaps.set(key, h('div', { class: 'place-map' },
-      h('iframe', { src: `https://www.google.com/maps?q=${encodeURIComponent(q)}&z=15&output=embed`, loading: 'lazy', referrerpolicy: 'no-referrer-when-downgrade', title: `Map of ${l.address}`, allowfullscreen: '' }),
-      h('a', { class: 'small', href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`, target: '_blank', rel: 'noopener noreferrer' }, 'Open in Google Maps ↗')));
-  }
-  return placeMaps.get(key);
+  if (placeMaps.has(key)) return placeMaps.get(key);
+  const frame = h('div', { class: 'place-map-frame' });
+  const toggle = h('button', { class: 'small ghost' });
+  const show = (on) => {
+    localStorage.setItem('ch:placeMap', on ? '1' : '0');
+    toggle.textContent = on ? 'Hide map' : '🗺 Show map';
+    if (on && !frame.firstChild) frame.append(h('iframe', { src: `https://www.google.com/maps?q=${encodeURIComponent(q)}&z=15&output=embed`, loading: 'lazy', referrerpolicy: 'no-referrer-when-downgrade', title: `Map of ${l.address}`, allowfullscreen: '' }));
+    frame.hidden = !on;
+  };
+  toggle.onclick = () => show(frame.hidden);
+  show(localStorage.getItem('ch:placeMap') === '1');
+  const el = h('div', { class: 'place-map' },
+    h('div', { class: 'row', style: 'gap:12px' }, toggle,
+      h('a', { class: 'small', href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`, target: '_blank', rel: 'noopener noreferrer' }, 'Open in Google Maps ↗')),
+    frame);
+  placeMaps.set(key, el);
+  return el;
 }
 
 // ---------- map view: list on the left, price pins on the right ----------
