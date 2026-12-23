@@ -259,6 +259,9 @@ const cleanTitle = (s) => (s || '').replace(/\s+/g, ' ').trim().slice(0, 200);
  * returns { fields, autofilled }
  */
 // A listing that says there is nothing to rent right now.
+function bodySaysGone(text) {
+  return /\b(no (units?|apartments?|rentals?|homes?) (are )?(currently )?available|this (listing|rental|unit|apartment|home|property) is (no longer available|off[- ]market|currently unavailable)|this (listing|rental|unit|apartment|home) has been (rented|leased|taken|removed))\b/i.test(String(text || ''));
+}
 function looksUnavailable(text) {
   const t = String(text || '').trim();
   if (!t) return false;
@@ -419,7 +422,9 @@ export function extractListing(parts) {
   const tr = transitFrom(body);
   if (tr.transit) Object.assign(f, tr);
 
-  if (looksUnavailable(f.description) || looksUnavailable(pageTitle) || looksUnavailable(body.slice(0, 5000))) f.stage = 'unavailable';
+  // The page body also holds price history and "similar listings" ("Off market",
+  // "No longer available" for past rentals), so only a clear banner counts there.
+  if (looksUnavailable(f.description) || looksUnavailable(pageTitle) || bodySaysGone(body.slice(0, 5000))) f.stage = 'unavailable';
 
   // Unit mentioned in the text, e.g. "Madison Street #3B".
   if (!f.unit && f.address) {

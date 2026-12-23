@@ -83,6 +83,10 @@ test('a listing that says no units are available is marked unavailable', () => {
   assert.equal(extractListing({ meta: { description: 'Not available' } }).fields.stage, 'unavailable');
   assert.equal(extractListing({ text: 'Sorry, there are no units available at this time.' }).fields.stage, 'unavailable');
   assert.equal(extractListing({ meta: { description: '1 bd in Crown Heights. Parking not available.' } }).fields.stage, undefined);
+  // A live StreetEasy page lists the unit's past rentals as "Off market" / "No longer available".
+  const live = 'Rental Unit in Williamsburg\n657 Meeker Avenue #4B\n$2,550\nAvailable Now\nRental history\n04/12/2024 Listed by Corcoran $2,400\n06/01/2024 No longer available\n05/02/2023 Off market\nSimilar rentals\nNo longer available';
+  assert.equal(extractListing({ url: 'https://streeteasy.com/building/657-meeker-avenue-brooklyn/4b', text: live }).fields.stage, undefined);
+  assert.equal(extractListing({ text: 'Studio in Bushwick\nThis listing is no longer available.' }).fields.stage, 'unavailable');
 });
 
 test('utilities included are picked up from listing text', () => {
