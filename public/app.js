@@ -487,6 +487,29 @@ const SORTS = {
   newest: ['Newest first', (a, b) => b.l.id - a.l.id],
 };
 
+// Everything that isn't "add a place" sits in one menu, so the header stays calm.
+function boardMenu() {
+  const go = (fn) => () => { menu.open = false; fn(); };
+  const archivedN = state.listings.filter((l) => l.status === 'archived').length;
+  const item = (label, fn, extra) => h('button', { class: 'menu-item', onclick: go(fn) }, label, extra ? h('span', { class: 'muted small' }, extra) : null);
+  const menu = h('details', { class: 'board-menu' },
+    h('summary', { class: 'pill', title: 'More', 'aria-label': 'More' }, '•••'),
+    h('div', { class: 'menu-pop' },
+      item('People & sharing', shareBoard),
+      item('Criteria', showCriteria),
+      item('Docs checklist', showDocs),
+      canEditBoard() ? item('1-click save button', showBookmarklet) : null,
+      item('Archived', () => { state.tab = 'archived'; render(); }, archivedN ? String(archivedN) : null),
+      h('div', { class: 'menu-sep' }),
+      account ? item(account.name || 'Your account', () => accountButton().click(), account.email) : signInReady ? item('Sign in', () => showSignIn()) : null,
+      item('All boards', () => { location.href = '/'; })));
+  return menu;
+}
+document.addEventListener('click', (e) => document.querySelectorAll('.board-menu[open]').forEach((m) => { if (!m.contains(e.target)) m.open = false; }));
+const backToPicks = (title) => h('div', { class: 'row', style: 'margin-bottom:12px;gap:12px' },
+  h('button', { class: 'small ghost', onclick: () => { state.tab = 'rank'; localStorage.setItem('ch:tab', 'rank'); render(); } }, '← Top picks'),
+  h('b', {}, title));
+
 function render() {
   if (!state.board) return;
   const nameInput = h('input', { class: 'board-name', value: isLink(state.board.name) ? '' : state.board.name, placeholder: 'Name this board', maxlength: 120, title: 'Rename board' });
@@ -494,15 +517,15 @@ function render() {
 
   if (state.tab === 'review' && !pending().length) state.tab = 'rank';
   const tabs = [
-    ['rank', '⭐ top picks'],
-    ['pipeline', '🗂 pipeline'],
-    ['mine', '✋ my order'],
-    ['map', '🗺 map'],
-    pending().length ? ['review', '📝 check imports', pending().length] : null,
-    ['archived', '🗄 archived', null],
+    ['rank', 'Top picks'],
+    ['pipeline', 'Pipeline'],
+    ['map', 'Map'],
+    pending().length ? ['review', 'Check imports', pending().length] : null,
   ];
+  // "My order" lives inside Top picks; Archived is in the ⋯ menu.
+  const activeTab = state.tab === 'mine' ? 'rank' : state.tab;
   const tabEl = h('div', { class: 'tabs' }, tabs.filter(Boolean).map(([k, label, count]) => h('button', {
-    class: state.tab === k ? 'active' : '', onclick: () => { state.tab = k; localStorage.setItem('ch:tab', k); render(); },
+    class: activeTab === k ? 'active' : '', onclick: () => { state.tab = k; localStorage.setItem('ch:tab', k); render(); },
   }, label, count ? h('span', { class: 'count' }, count) : null)));
 
   const hadFocus = document.activeElement === searchBox;
@@ -513,12 +536,9 @@ function render() {
       nameInput,
       h('div', { class: 'members', title: 'People on this board', onclick: shareBoard, style: 'cursor:pointer' }, state.members.map((m) => h('span', { class: 'avatar' + (m === me.name ? ' me' : ''), title: m }, m.slice(0, 1).toUpperCase()))),
       h('span', { class: 'spacer' }),
-      h('button', { class: 'pill hide-sm', onclick: showCriteria }, '🎯 criteria'),
-      h('button', { class: 'pill', onclick: shareBoard }, '👥 people'),
-      h('button', { class: 'pill hide-sm', onclick: showDocs }, '📄 docs'),
-      canEditBoard() ? h('button', { class: 'pill hide-sm', onclick: showBookmarklet }, '🔖 1-click save') : null,
-      accountButton(),
-      canEditBoard() ? h('button', { class: 'primary pill', onclick: () => showAdd() }, '+ add place') : null,
+      account || !signInReady ? null : h('span', { class: 'hide-sm' }, accountButton()),
+      boardMenu(),
+      canEditBoard() ? h('button', { class: 'primary pill', onclick: () => showAdd() }, '+ Add place') : null,
     )),
     h('main', {}, access().owned && !canEditBoard() ? h('div', { class: 'example-bar' },
       h('span', {}, access().role === 'viewer' ? '👀 You can view this board. The owner can give you edit access.' : account ? '👀 View only. Ask the owner for an invite link to edit.' : '👀 View only. Sign in if you’re on this board.'),
@@ -701,7 +721,8 @@ function renderTab() {
   }
   if (state.tab === 'archived') {
     const a = archived();
-    return a.length ? h('div', { class: 'list' }, a.map((l) => card(l, {}))) : h('div', { class: 'hint' }, 'Archived places (rented, ruled out) show up here.');
+    return h('div', {}, backToPicks(`Archived (${a.length})`),
+      a.length ? h('div', { class: 'list' }, a.map((l) => card(l, {}))) : h('div', { class: 'hint' }, 'Archived places (rented, ruled out) show up here.'));
   }
   if (!approved().length) {
     return h('div', { class: 'hint' },
@@ -717,6 +738,7 @@ function renderTab() {
     const list = h('div', { class: 'list' }, all.map((id, i) => card(byId.get(id), { rank: i + 1, draggable: true, isNew: i >= ranked.length })));
     enableDrag(list);
     return h('div', {},
+      backToPicks('My order'),
       h('p', { class: 'muted small' }, 'Drag cards (or use the arrows) into your personal order. Everyone’s order feeds the group opinion in Ranking.'),
       unranked.length && ranked.length ? h('p', { class: 'small note ok' }, `${unranked.length} new place${unranked.length > 1 ? 's are' : ' is'} at the bottom. Drag ${unranked.length > 1 ? 'them' : 'it'} into place.`) : null,
       list);
@@ -739,6 +761,7 @@ function renderTab() {
     h('div', { class: 'row wrap', style: 'margin-bottom:10px' },
       h('span', { class: 'small muted' }, 'Sort by'), sel,
       h('span', { class: 'spacer' }),
+      h('button', { class: 'small', title: 'Drag places into your own order. It feeds the group opinion.', onclick: () => { state.tab = 'mine'; render(); } }, '✋ My order'),
       h('button', { class: 'small', onclick: showCriteria }, active ? `🎯 ${active} criteria set` : '🎯 Set criteria')),
     state.sort === 'best' ? h('p', { class: 'muted small', style: 'margin-top:0' },
       matches ? `${matches} Match${matches > 1 ? 'es' : ''} (everyone gave a 👍) on top. ` : 'When everyone gives a place a 👍 it becomes a Match and jumps to the top. ',
@@ -1021,6 +1044,30 @@ const street = (s) => norm(String(s || '').split(',')[0]);
 const sameStreet = (a, b) => !!a && !!b && (norm(a).includes(street(b)) || norm(b).includes(street(a)));
 const unitText = (l) => { const u = String(l.unit || '').replace(/^#\s*/, '').trim(); return u && !norm(l.title || l.address).includes(norm(u)) ? ` #${u}` : ''; };
 
+const hasCriteria = () => Object.values(state.board?.criteria || {}).some((c) => c.weight || c.must);
+// Cards show at most 3 chips: anything that needs action first, then the most
+// useful facts. Everything else is one tap away in the place itself.
+function cardChips(l, info, { isPending, isNew }) {
+  const chip = (cls, text, title) => h('span', { class: `chip ${cls}`, title }, text);
+  const must = [
+    info?.match ? chip('match', 'MATCH', 'Everyone gave this a thumbs up') : null,
+    info?.fails.length ? chip('bad', `✗ ${info.fails.join(', ')}`, 'Fails a must-have') : null,
+    isPending ? dupeChip(l) : null,
+    isPending ? chip('warn', 'Needs approval') : null,
+    isNew ? chip('warn', 'Not ranked yet') : null,
+  ].filter(Boolean);
+  const nice = [
+    info?.checks?.length && !info.fails.length ? chip('warn', `? Check ${info.checks.join(', ').toLowerCase()}`, 'Must-have we have no info on yet. Open the place and set it.') : null,
+    l.transit ? chip('', `🚇 ${l.transit}${l.transit_min ? ` · ${l.transit_min} min` : ''}`, 'Nearest subway, from the listing') : null,
+    l.no_fee === true ? chip('good', 'No fee') : l.no_fee === false ? chip('warn', 'Broker fee') : null,
+    l.available ? chip('', `Avail. ${l.available}`) : null,
+    isPending ? null : buildingLine(l, { chip: true }),
+    info && !info.match && info.ups.length && info.waitingOn.length ? chip('', `Waiting on ${info.waitingOn.join(', ')}`) : null,
+    ...petChips(l),
+  ].filter(Boolean);
+  return [...must, ...nice.slice(0, Math.max(0, 3 - must.length))];
+}
+
 function card(l, { rank, info, draggable, isNew, pending: isPending }) {
   const avgRating = l.reviews.length ? l.reviews.reduce((s, r) => s + r.rating, 0) / l.reviews.length : null;
   const el = h('div', {
@@ -1030,28 +1077,14 @@ function card(l, { rank, info, draggable, isNew, pending: isPending }) {
     h('div', { class: 'rank' },
       draggable ? h('div', { class: 'handle', title: 'Drag to reorder' }, '⋮⋮') : null,
       rank ? `#${rank}` : isPending ? '📝' : '',
-      info ? h('span', { class: 'sub', title: 'Overall score' }, `${info.score}`) : null),
+      info && hasCriteria() ? h('span', { class: 'sub', title: 'Overall score' }, `${info.score}`) : null),
     h('div', { class: 'thumbwrap' }, thumbCycler(l), isPending ? null : stageStamp(l)),
     h('div', {},
       h('h3', {}, newDot(l), l.title || l.address || 'Untitled place', unitText(l)),
       whatsNew(l).length ? h('div', { class: 'new-what' }, whatsNew(l).join(' · ')) : null,
       h('div', { class: 'sub' }, [l.neighborhood, l.title && l.address && !sameStreet(l.title, l.address) ? l.address : null].filter(Boolean).join(' · ')),
       factsLine(l),
-      h('div', { class: 'meta' },
-        info?.match ? h('span', { class: 'chip match', title: 'Everyone gave this a thumbs up' }, 'MATCH') : null,
-        info?.fit != null ? h('span', { class: 'chip ' + (info.fit >= 70 ? 'good' : ''), title: info.parts.map((p) => `${p.label}: ${p.value}`).join('\n') }, `Fit ${info.fit}`) : null,
-        info?.fails.length ? h('span', { class: 'chip bad', title: 'Fails a must-have' }, `✗ ${info.fails.join(', ')}`) : null,
-        info?.checks?.length && !info.fails.length ? h('span', { class: 'chip warn', title: 'Must-have we have no info on yet. Open the place and set it.' }, `? Check ${info.checks.join(', ').toLowerCase()}`) : null,
-        isPending ? null : buildingLine(l, { chip: true }),
-        l.transit ? h('span', { class: 'chip', title: 'Nearest subway, from the listing' }, `🚇 ${l.transit}${l.transit_min ? ` · ${l.transit_min} min` : ''}`) : null,
-        ...petChips(l),
-        info && !info.match && info.ups.length && info.waitingOn.length ? h('span', { class: 'chip' }, `Waiting on ${info.waitingOn.join(', ')}`) : null,
-        isPending ? dupeChip(l) : null,
-        isPending ? h('span', { class: 'chip warn' }, 'Needs approval') : null,
-        isNew ? h('span', { class: 'chip warn' }, 'Not ranked yet') : null,
-        l.no_fee === true ? h('span', { class: 'chip good' }, 'No fee') : l.no_fee === false ? h('span', { class: 'chip warn' }, 'Broker fee') : null,
-        l.available ? h('span', { class: 'chip' }, `Avail. ${l.available}`) : null,
-        l.source ? h('span', { class: 'chip' }, l.source) : null),
+      h('div', { class: 'meta' }, cardChips(l, info, { isPending, isNew })),
       trail(l) ? h('div', { class: 'trail' }, trail(l)) : null),
     h('div', { class: 'side' },
       isPending ? h('div', { class: 'review-btns' },
