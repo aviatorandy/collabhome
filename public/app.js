@@ -223,6 +223,21 @@ function route() {
 }
 
 // ---------- home ----------
+// Home page: the 1-click save button, front and center. Saves to the board opened last.
+function homeSaveBox() {
+  saveGeneral = true;
+  const code = bookmarkletCode();
+  const iphone = isIphone();
+  return h('div', { class: 'home-save' },
+    h('div', { class: 'hs-head' }, h('span', { class: 'hs-i' }, '🔖'),
+      h('div', {}, h('b', {}, 'Bookmark this to add any apartment automatically'),
+        h('p', { class: 'muted small' }, 'On StreetEasy, Zillow, Apartments.com, RentHop and more: one tap saves the price, beds, photos and address to your board.'))),
+    h('div', { class: 'hs-actions' },
+      iphone ? null : h('a', { class: 'bookmarklet', href: code, title: 'Drag me to your bookmarks bar', onclick: (e) => { e.preventDefault(); showBookmarklet({ general: true }); } }, '＋ AptPilot'),
+      iphone ? null : h('span', { class: 'muted small' }, '← drag to your bookmarks bar'),
+      h('button', { class: iphone ? 'primary pill' : 'pill small', onclick: () => showBookmarklet({ general: true }) }, iphone ? '📱 Add to my Share menu →' : 'How it works')));
+}
+
 function renderHome() {
   const name = h('input', { placeholder: 'Name your search, e.g. Brooklyn 1BR', maxlength: 500, 'aria-label': 'Name your search' });
   const create = async () => {
@@ -258,6 +273,7 @@ function renderHome() {
         h('p', { class: 'lede' }, 'Save listings from anywhere, automatically rank them by your must-haves, and track every apartment together.'),
         h('div', { class: 'start' }, name, h('button', { class: 'primary pill', onclick: create }, 'Start a board →')),
         h('a', { class: 'example-link', href: '#', onclick: example }, 'See an example board ↗'),
+        homeSaveBox(),
         boardsBox),
       h('div', { class: 'hero-art', 'aria-hidden': 'true' },
         mini('/demo/1.svg', '418 Bergen St', '$3,150 · 1 bd · Park Slope', '🗓 Tour Sat 11 AM', '#2563eb'),
@@ -270,10 +286,6 @@ function renderHome() {
         ['💘', 'Find your matches', 'Set your must-haves once. Every place gets ranked against them.'],
         ['🔑', 'Get the keys', 'Track tours, applications and decisions together.']]
         .map(([i, t, d]) => h('div', {}, h('div', { class: 'explain-i' }, i), h('b', {}, t), h('p', { class: 'muted small' }, d)))),
-    h('div', { class: 'home-save' },
-      h('div', {}, h('b', {}, '🔖 Save any apartment in 1 click'),
-        h('p', { class: 'muted small' }, 'Add the AptPilot button to your browser (or Share menu on iPhone). On any listing, tap it and the place lands on your board, filled in.')),
-      h('button', { class: 'pill', onclick: () => showBookmarklet({ general: true }) }, 'Set it up →')),
     h('p', { class: 'muted small foot' }, '📱 On iPhone: Share → Add to Home Screen to use AptPilot like an app.'),
   ));
   if (recent.length) loadHomeBoards(recent, boardsBox);
